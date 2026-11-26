@@ -37,6 +37,11 @@ export class TouchInput {
   private brake = false;
   private handbrake = false;
   private jumpLatched = false;
+  // Blur mode: FIRE / BACK / NEXT buttons (shown only when combat is switched on)
+  combat = false;
+  private fireLatched = false;
+  private backLatched = false;
+  private cycleLatched = false;
 
   constructor() {
     const style = document.createElement("style");
@@ -53,7 +58,7 @@ export class TouchInput {
   // Call once per physics tick. Rebuilds the layout when a touch setting changed.
   read(): DriveInput {
     const show = this.visible();
-    const key = `${show}|${settings.touchSteer}|${settings.touchPedals}`;
+    const key = `${show}|${settings.touchSteer}|${settings.touchPedals}|${this.combat}`;
     if (key !== this.builtKey) {
       this.builtKey = key;
       this.build(show, settings.touchSteer, settings.touchPedals);
@@ -68,10 +73,18 @@ export class TouchInput {
     return { throttle, steer, handbrake: this.handbrake, jumpPressed };
   }
 
+  // Blur mode: the power-up buttons, one-shot presses (call once per physics tick)
+  readCombat() {
+    const c = { fire: this.fireLatched, fireBack: this.backLatched, cycle: this.cycleLatched };
+    this.fireLatched = this.backLatched = this.cycleLatched = false;
+    return c;
+  }
+
   private releaseAll() {
     this.steerValue = 0;
     this.left = this.right = this.gas = this.brake = this.handbrake = false;
     this.jumpLatched = false;
+    this.fireLatched = this.backLatched = this.cycleLatched = false;
   }
 
   // A round button that reports down/up (multi-touch safe: each button tracks its own pointer)
@@ -186,6 +199,13 @@ export class TouchInput {
     root.appendChild(
       this.button("DRIFT", `right:calc(116px + env(safe-area-inset-right));${B(140)}${small}`, () => (this.handbrake = true), () => (this.handbrake = false)),
     );
+
+    if (this.combat) {
+      // Above jump and drift: FIRE (big), BACK and NEXT
+      root.appendChild(this.button("FIRE", `${R}${B(240)}width:88px;height:88px;font-size:15px;`, () => (this.fireLatched = true), () => {}));
+      root.appendChild(this.button("BACK", `right:calc(124px + env(safe-area-inset-right));${B(250)}${small}`, () => (this.backLatched = true), () => {}));
+      root.appendChild(this.button("NEXT", `right:calc(214px + env(safe-area-inset-right));${B(250)}${small}`, () => (this.cycleLatched = true), () => {}));
+    }
 
     document.body.appendChild(root);
     this.root = root;

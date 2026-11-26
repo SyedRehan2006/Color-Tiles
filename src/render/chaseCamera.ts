@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { groundAt } from "../game/ground";
 
 // Tunable. Placeholders to adjust by feel.
 export const CAMERA_PARAMS = {
@@ -174,6 +175,8 @@ export class ChaseCamera {
     this.position.x += (desiredX - this.position.x) * k;
     this.position.y += (desiredY - this.position.y) * k;
     this.position.z += (desiredZ - this.position.z) * k;
+    // Never dip below the floor (the Blur bowl's walls and track can be higher than the car)
+    this.position.y = Math.max(this.position.y, groundAt(this.position.x, this.position.z) + 1.5);
 
     this.lookTarget.set(
       targetPos.x + fx * p.lookAhead * (1 - tb), // looks straight at the car while it tumbles

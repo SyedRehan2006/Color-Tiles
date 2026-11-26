@@ -18,7 +18,21 @@ export const TILE_COLORS = [
   { name: "cyan", hex: 0x2ec4d6 },
 ];
 
+// Blur mode's round platform: a bowl with a flat bottom, a smooth wall rising to a flat ring track, and
+// an open edge outside the track (fall off it like any edge). All in meters, centered on (0, 0).
+//   radius: outer edge of the track     track: width of the flat ring track
+//   depth: how high the track sits above the bowl floor (the floor is y = 0)     floor: radius of the flat bottom
+export interface BowlShape {
+  radius: number;
+  track: number;
+  depth: number;
+  floor: number;
+}
+
 export class TileGrid {
+  // null = the normal flat square of tiles. A bowl changes the floor rule and heights (heightAt, gradAt).
+  bowl: BowlShape | null = null;
+
   size: number; // tiles per side
   tileSize: number; // meters
   colorCount: number; // how many of TILE_COLORS are in play
@@ -228,8 +242,84 @@ export class TileGrid {
     return row * this.size + col;
   }
 
-  // True if there is a tile under this point that has not vanished
+  // Bowl: where the wall starts and ends (meters from the middle)
+  private bowlRange() {
+    const b = this.bowl!;
+    const inner = Math.min(Math.max(1, b.floor), b.radius - b.track - 1); // wall starts here
+    const outer = Math.max(inner + 1, b.radius - b.track); // and reaches the track here
+    return { inner, outer };
+  }
+
+  // Height of the floor surface at a point (0 everywhere on the flat square platform). Outside the bowl's
+  // edge it continues at track height, so "how far below the floor" stays meaningful for a car going over.
+  heightAt(x: number, z: number) {
+    const b = this.bowl;
+    if (!b) return 0;
+    const r = Math.hypot(x, z);
+    const { inner, outer } = this.bowlRange();
+    if (r <= inner) return 0;
+    if (r >= outer) return b.depth;
+    const t = (r - inner) / (outer - inner);
+    return (b.depth * (1 - Math.cos(Math.PI * t))) / 2; // S-curve: flat at the bottom and at the track
+  }
+
+  // Slope of the floor (dh/dx, dh/dz). Zero on flat parts.
+  gradAt(x: number, z: number, out = { gx: 0, gz: 0 }) {
+    out.gx = 0;
+    out.gz = 0;
+    const b = this.bowl;
+    if (!b) return out;
+    const r = Math.hypot(x, z);
+    const { inner, outer } = this.bowlRange();
+    if (r <= inner || r >= outer || r < 1e-6) return out;
+    const t = (r - inner) / (outer - inner);
+    const dhdr = ((b.depth * Math.PI) / (2 * (outer - inner))) * Math.sin(Math.PI * t);
+    out.gx = (dhdr * x) / r;
+    out.gz = (dhdr * z) / r;
+    return out;
+  }
+
+  // Size of the platform: half the side of the square, or the bowl's outer radius
+  get extent() {
+    return this.bowl ? this.bowl.radius : (this.size * this.tileSize) / 2;
+  }
+
+  // Inside the inner `frac` of the platform (1 = the whole platform)
+  insideFrac(x: number, z: number, frac: number) {
+    const e = this.extent * frac;
+    return this.bowl ? Math.hypot(x, z) < e : Math.abs(x) < e && Math.abs(z) < e;
+  }
+
+  // Pull a point back inside the inner `frac` of the platform
+  clampInside(p: { x: number; z: number }, frac: number) {
+    const e = this.extent * frac;
+    if (this.bowl) {
+      const r = Math.hypot(p.x, p.z);
+      if (r > e) {
+        p.x *= e / r;
+        p.z *= e / r;
+      }
+    } else {
+      p.x = Math.max(-e, Math.min(e, p.x));
+      p.z = Math.max(-e, Math.min(e, p.z));
+    }
+    return p;
+  }
+
+  // A random point inside the inner `frac` of the platform (uniform over the area)
+  randomPoint(frac: number) {
+    const e = this.extent * frac;
+    if (this.bowl) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * e;
+      return { x: Math.cos(a) * r, z: Math.sin(a) * r };
+    }
+    return { x: (Math.random() * 2 - 1) * e, z: (Math.random() * 2 - 1) * e };
+  }
+
+  // True if there is a tile under this point that has not vanished (bowl: inside the outer edge)
   isSolidAt(x: number, z: number) {
+    if (this.bowl) return Math.hypot(x, z) <= this.bowl.radius;
     const i = this.tileAt(x, z);
     return i >= 0 && this.alive[i];
   }

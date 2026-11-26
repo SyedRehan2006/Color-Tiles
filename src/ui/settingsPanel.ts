@@ -4,9 +4,15 @@ import {
   resetSettings,
   saveSettings,
   settings,
+  switchTheme,
   type ChoiceKey,
+  type GameSettings,
   type NumberSettingKey,
 } from "../game/settings";
+import { modeFromUrl } from "../game/mode";
+
+// Blur mode shows only what applies to it (no timers, tiles, shrinking or lives)
+const BLUR = modeFromUrl() === "blur";
 
 const STYLE = `
 .sp-gear { position: fixed; right: 14px; bottom: 14px; width: 44px; height: 44px; border-radius: 50%; border: 0; cursor: pointer;
@@ -69,6 +75,44 @@ const DRIVE_FIELDS: Field[] = [
 const COLLISION_FIELDS: Field[] = [
   { key: "bumpStrength", label: "Bump push strength", step: 1, unit: "m/s" },
 ];
+// Blur mode only. The size rebuilds the platform; the others apply live.
+const BLUR_FIELDS: Field[] = [
+  { key: "blurSize", label: "Platform size (across)", step: 10, unit: "m" },
+  { key: "blurSpawnRadius", label: "Drop-in area around the middle", step: 5, unit: "m" },
+  { key: "blurRespawnDelay", label: "Respawn delay after a fall", step: 0.1, unit: "s" },
+  { key: "blurBotSpeed", label: "Bot cruise speed (share of top speed)", step: 0.05, unit: "" },
+];
+// Clear platform outline (used while "Clear platform" is on). Apply live.
+const OUTLINE_FIELDS: Field[] = [
+  { key: "blurOutlineBrightness", label: "Outline brightness", step: 0.1, unit: "" },
+  { key: "blurOutlineWidth", label: "Outline line width", step: 0.05, unit: "m" },
+  { key: "blurOutlineGlow", label: "Outline glow reach (inward)", step: 0.5, unit: "m" },
+  { key: "blurOutlineGlowStrength", label: "Outline glow strength (0 = line only)", step: 0.05, unit: "" },
+  { key: "blurOutlinePulse", label: "Outline pulse (0 = steady)", step: 0.05, unit: "" },
+  { key: "blurSurfaceHaze", label: "Surface haze (0 = invisible)", step: 0.02, unit: "" },
+  { key: "blurBowlGuides", label: "Bowl guide lines (lip + height rings)", step: 0.05, unit: "" },
+];
+
+// Blur power-up combat (docs/mechanics/07_blur_combat.md). Match time and pickup count apply from the next match.
+const COMBAT_FIELDS: Field[] = [
+  { key: "blurMatchTime", label: "Match length (next match)", step: 10, unit: "s" },
+  { key: "blurPickupCount", label: "Pickups on the glass (next match)", step: 1, unit: "", integer: true },
+  { key: "blurPickupRespawn", label: "Pickup comes back after", step: 0.5, unit: "s" },
+  { key: "blurDamage", label: "Damage multiplier", step: 0.1, unit: "x" },
+  { key: "blurKnock", label: "Knock-back multiplier", step: 0.1, unit: "x" },
+  { key: "blurPickupSize", label: "Pickup card size", step: 0.1, unit: "x" },
+];
+// Bowl platform sizes (Platform shape = bowl). Rebuild the platform and restart.
+const BOWL_FIELDS: Field[] = [
+  { key: "blurBowlTrack", label: "Bowl: flat track width", step: 1, unit: "m" },
+  { key: "blurBowlDepth", label: "Bowl: track height above the floor", step: 1, unit: "m" },
+  { key: "blurBowlFloor", label: "Bowl: flat bottom radius", step: 1, unit: "m" },
+];
+// Theme choices in Blur mode: only the themes with the synthwave mountains
+const BLUR_THEMES = ["cyberpunk3", "cyberpunk4", "cyberpunk5", "cyberpunk6", "newblur"];
+// Names shown in the drop-downs when they differ from the stored value
+const OPTION_LABELS: Record<string, string> = { newblur: "cyberpunk7" }; // shown name; the id stays "newblur" so saves are kept
+
 const PLATFORM_FIELDS: Field[] = [
   { key: "gridSize", label: "Grid size (tiles per side)", step: 1, unit: "", integer: true },
   { key: "tileSize", label: "Tile size", step: 1, unit: "m" },
@@ -80,17 +124,29 @@ const PLATFORM_FIELDS: Field[] = [
 export class SettingsPanel {
   private panel: HTMLDivElement;
   private inputs = new Map<NumberSettingKey, HTMLInputElement>();
-  private showTimerBox: HTMLInputElement;
-  private shrinkBox: HTMLInputElement;
-  private collisionsBox: HTMLInputElement;
+  // Tile-mode only controls: not created in Blur mode
+  private showTimerBox?: HTMLInputElement;
+  private shrinkBox?: HTMLInputElement;
+  private collisionsBox!: HTMLInputElement;
   private knockBox!: HTMLInputElement;
   private slowBox!: HTMLInputElement;
-  private botRespawnBox!: HTMLInputElement;
+  private botRespawnBox?: HTMLInputElement;
+  private clearBox?: HTMLInputElement;
+  private outlineColor?: HTMLInputElement;
   private onShowTimerChange: (show: boolean) => void;
   private onPlatformChange: () => void;
   private onVisualChange: () => void;
   private selects = new Map<ChoiceKey, HTMLSelectElement>();
   private shadowsBox!: HTMLInputElement;
+  // Blur: rows hidden while the cyberpunk 7 theme is picked (it has no combat and no bots)
+  private combatRows: Element[] = [];
+
+  // Runs `build` and remembers the rows it added, so they can be hidden for cyberpunk 7
+  private combatOnly(build: () => void) {
+    const before = this.panel.children.length;
+    build();
+    this.combatRows.push(...Array.from(this.panel.children).slice(before));
+  }
 
   constructor(onShowTimerChange: (show: boolean) => void, onPlatformChange: () => void, onVisualChange: () => void) {
     this.onVisualChange = onVisualChange;
@@ -110,9 +166,89 @@ export class SettingsPanel {
 
     this.panel = document.createElement("div");
     this.panel.className = "sp-panel";
-    this.panel.innerHTML = `<h2>Settings</h2><p class="sp-note">Saved in this browser.</p>
-      <h3>Timers</h3><p class="sp-note">Apply to the next round or roam.</p>`;
+    this.panel.innerHTML = `<h2>Settings${BLUR ? " - Blur" : " - Color Tiles"}</h2>
+      <p class="sp-note">Saved in this browser, separately for each mode.</p>`;
 
+    if (BLUR) {
+      const blurTitle = document.createElement("div");
+      blurTitle.innerHTML = `<h3>Blur platform</h3>
+        <p class="sp-note">Shape, size and the bowl fields rebuild the platform and restart (press Enter or click away). The rest apply right away. Bowl: the size is its diameter.</p>`;
+      this.panel.appendChild(blurTitle);
+      this.addSelect("blurShape", "Platform shape", false, undefined, () => this.onPlatformChange());
+      for (const f of BLUR_FIELDS) this.addField(f, f.key === "blurSize");
+      for (const f of BOWL_FIELDS) this.addField(f, true);
+      this.addOutline();
+      this.combatOnly(() => {
+        const combatTitle = document.createElement("div");
+        combatTitle.innerHTML = `<div class="sp-sep"></div><h3>Power-ups</h3>
+          <p class="sp-note">E fire, R fire back, Q next slot. Pause menu: Restart to start a new match.</p>`;
+        this.panel.appendChild(combatTitle);
+        for (const f of COMBAT_FIELDS) this.addField(f, false);
+      });
+    } else this.addTimers();
+
+    const lookTitle = document.createElement("div");
+    lookTitle.innerHTML = `<div class="sp-sep"></div><h3>Look</h3>
+      <p class="sp-note">${BLUR ? "Theme, time of day and car shapes" : "Theme, time of day, tile colors and car shapes"}. Applies right away.</p>`;
+    this.panel.appendChild(lookTitle);
+    if (BLUR) {
+      // Each Blur theme keeps its own platform settings: swap them, then rebuild the platform for the new theme
+      this.addSelect("theme", "Theme", false, BLUR_THEMES, undefined, (value) => {
+        switchTheme(value as GameSettings["theme"]);
+        this.refresh();
+        this.onPlatformChange();
+        this.onVisualChange();
+      });
+    } else {
+      this.addSelect("theme", "Theme", true, CHOICES.theme.filter((t) => t !== "newblur"));
+    }
+    this.addSelect("timeOfDay", "Time of day");
+    if (!BLUR) this.addSelect("tilePalette", "Tile colors");
+    this.addSelect("carShape", "Car shapes");
+    this.buildRest(gear);
+  }
+
+  // Blur: the clear-platform switch and its outline color and values
+  private addOutline() {
+    const title = document.createElement("div");
+    title.innerHTML = `<div class="sp-sep"></div><h3>Platform look</h3>
+      <p class="sp-note">Clear = fully see-through, only the edge outline. Off = the tinted glass with grid lines (tuned in the visual panel 🎨). Applies right away.</p>`;
+    this.panel.appendChild(title);
+    const row = document.createElement("label");
+    row.className = "sp-row";
+    const text = document.createElement("span");
+    text.textContent = "Clear platform (outline only)";
+    this.clearBox = document.createElement("input");
+    this.clearBox.type = "checkbox";
+    this.clearBox.addEventListener("change", () => {
+      settings.blurClearPlatform = this.clearBox!.checked;
+      saveSettings();
+      this.clearBox!.blur(); // so Space doesn't toggle the box while driving
+    });
+    row.append(text, this.clearBox);
+    this.panel.appendChild(row);
+
+    const colorRow = document.createElement("label");
+    colorRow.className = "sp-row";
+    const colorText = document.createElement("span");
+    colorText.textContent = "Outline color";
+    this.outlineColor = document.createElement("input");
+    this.outlineColor.type = "color";
+    this.outlineColor.addEventListener("input", () => {
+      settings.blurOutlineColor = parseInt(this.outlineColor!.value.slice(1), 16);
+      saveSettings();
+    });
+    this.outlineColor.addEventListener("change", () => this.outlineColor!.blur());
+    colorRow.append(colorText, this.outlineColor);
+    this.panel.appendChild(colorRow);
+    for (const f of OUTLINE_FIELDS) this.addField(f, false);
+  }
+
+  // Color Tiles: the round timers and the on-screen timer switch
+  private addTimers() {
+    const title = document.createElement("div");
+    title.innerHTML = `<h3>Timers</h3><p class="sp-note">Apply to the next round or roam.</p>`;
+    this.panel.appendChild(title);
     for (const f of TIMER_FIELDS) this.addField(f, false);
 
     const timerRow = document.createElement("label");
@@ -122,22 +258,17 @@ export class SettingsPanel {
     this.showTimerBox = document.createElement("input");
     this.showTimerBox.type = "checkbox";
     this.showTimerBox.addEventListener("change", () => {
-      settings.showTimer = this.showTimerBox.checked;
+      settings.showTimer = this.showTimerBox!.checked;
       saveSettings();
       this.onShowTimerChange(settings.showTimer);
-      this.showTimerBox.blur(); // so Space doesn't toggle the box while driving
+      this.showTimerBox!.blur(); // so Space doesn't toggle the box while driving
     });
     timerRow.append(timerText, this.showTimerBox);
     this.panel.appendChild(timerRow);
+  }
 
-    const lookTitle = document.createElement("div");
-    lookTitle.innerHTML = `<div class="sp-sep"></div><h3>Look</h3>
-      <p class="sp-note">Theme, time of day, tile colors and car shapes. Applies right away.</p>`;
-    this.panel.appendChild(lookTitle);
-    this.addSelect("theme", "Theme");
-    this.addSelect("timeOfDay", "Time of day");
-    this.addSelect("tilePalette", "Tile colors");
-    this.addSelect("carShape", "Car shapes");
+  // Everything after the Look drop-downs
+  private buildRest(gear: HTMLButtonElement) {
     const shadowRow = document.createElement("label");
     shadowRow.className = "sp-row";
     const shadowText = document.createElement("span");
@@ -166,13 +297,17 @@ export class SettingsPanel {
       <p class="sp-note">What the camera does while you have no car. Orbit = slow circle around the platform. Applies right away.</p>`;
     this.panel.appendChild(camTitle);
     this.addSelect("fallenCamera", "After a fall (waiting to respawn)", false);
-    this.addSelect("eliminatedCamera", "When eliminated", false);
+    if (!BLUR) this.addSelect("eliminatedCamera", "When eliminated", false); // Blur has no lives yet
 
     const driveTitle = document.createElement("div");
     driveTitle.innerHTML = `<div class="sp-sep"></div><h3>Driving</h3>
       <p class="sp-note">S brakes first, then reverses after this delay. Applies right away.</p>`;
     this.panel.appendChild(driveTitle);
-    for (const f of DRIVE_FIELDS) this.addField(f, false);
+    for (const f of DRIVE_FIELDS) {
+      // Blur has no tiles: the same rule applies at the glass platform's edge
+      const label = BLUR ? f.label.replace("share of car on tiles", "share of car on the platform") : f.label;
+      this.addField({ ...f, label }, false);
+    }
 
     const collTitle = document.createElement("div");
     collTitle.innerHTML = `<div class="sp-sep"></div><h3>Collisions</h3>
@@ -221,18 +356,30 @@ export class SettingsPanel {
     slowRow.append(slowText, this.slowBox);
     this.panel.appendChild(slowRow);    for (const f of COLLISION_FIELDS) this.addField(f, false);
 
+    if (!BLUR) this.addTilePlatform();
+    if (BLUR) this.combatOnly(() => this.addBots());
+    else this.addBots();
+    if (!BLUR) this.addShrinking();
+    this.addReset(gear);
+  }
+
+  // Color Tiles: grid size, tile size, colors, target tiles
+  private addTilePlatform() {
     const platformTitle = document.createElement("div");
     platformTitle.innerHTML = `<div class="sp-sep"></div><h3>Platform</h3>
       <p class="sp-note">Changing these rebuilds the platform and restarts the match. Press Enter or click away to apply.</p>`;
     this.panel.appendChild(platformTitle);
 
     for (const f of PLATFORM_FIELDS) this.addField(f, true);
+  }
 
+  private addBots() {
     const botTitle = document.createElement("div");
     botTitle.innerHTML = `<div class="sp-sep"></div><h3>Bots</h3>
-      <p class="sp-note">Bot count restarts the match. Skill applies from the next round.</p>`;
+      <p class="sp-note">Bot count restarts the match. ${BLUR ? "Skill and mix apply right away." : "Skill applies from the next round."}</p>`;
     this.panel.appendChild(botTitle);
     for (const f of BOT_FIELDS) this.addField(f, f.key === "botCount");
+    if (BLUR) return; // no lives in Blur yet, so no bot respawn switch
     const botRespawnRow = document.createElement("label");
     botRespawnRow.className = "sp-row";
     const botRespawnText = document.createElement("span");
@@ -241,13 +388,16 @@ export class SettingsPanel {
     this.botRespawnBox = document.createElement("input");
     this.botRespawnBox.type = "checkbox";
     this.botRespawnBox.addEventListener("change", () => {
-      settings.botRespawn = this.botRespawnBox.checked;
+      settings.botRespawn = this.botRespawnBox!.checked;
       saveSettings();
-      this.botRespawnBox.blur();
+      this.botRespawnBox!.blur();
     });
     botRespawnRow.append(botRespawnText, this.botRespawnBox);
     this.panel.appendChild(botRespawnRow);
+  }
 
+  // Color Tiles: the outer ring falling
+  private addShrinking() {
     const shrinkTitle = document.createElement("div");
     shrinkTitle.innerHTML = `<div class="sp-sep"></div><h3>Shrinking</h3>
       <p class="sp-note">The outer ring of tiles falls when a round ends. Applies from the next round.</p>`;
@@ -260,14 +410,16 @@ export class SettingsPanel {
     this.shrinkBox = document.createElement("input");
     this.shrinkBox.type = "checkbox";
     this.shrinkBox.addEventListener("change", () => {
-      settings.shrinking = this.shrinkBox.checked;
+      settings.shrinking = this.shrinkBox!.checked;
       saveSettings();
-      this.shrinkBox.blur();
+      this.shrinkBox!.blur();
     });
     shrinkRow.append(shrinkText, this.shrinkBox);
     this.panel.appendChild(shrinkRow);
     for (const f of SHRINK_FIELDS) this.addField(f, false);
+  }
 
+  private addReset(gear: HTMLButtonElement) {
 
     const reset = document.createElement("button");
     reset.className = "sp-reset";
@@ -294,22 +446,31 @@ export class SettingsPanel {
     this.refresh();
   }
 
-  private addSelect(key: ChoiceKey, label: string, notify = true) {
+  // `only`: limit the options to these (Blur mode only offers the themes with mountains)
+  // `apply`: handle the change yourself instead of writing the setting (used for the theme switch)
+  private addSelect(key: ChoiceKey, label: string, notify = true, only?: readonly string[], onChange?: () => void, apply?: (value: string) => void) {
     const row = document.createElement("label");
     row.className = "sp-row";
     const text = document.createElement("span");
     text.textContent = label;
     const select = document.createElement("select");
     for (const option of CHOICES[key]) {
+      if (only && !only.includes(option)) continue;
       const o = document.createElement("option");
       o.value = option;
-      o.textContent = option;
+      o.textContent = OPTION_LABELS[option] ?? option;
       select.appendChild(o);
     }
     select.addEventListener("change", () => {
+      if (apply) {
+        apply(select.value);
+        select.blur();
+        return;
+      }
       (settings as unknown as Record<string, string>)[key] = select.value;
       saveSettings();
       if (notify) this.onVisualChange();
+      onChange?.();
       select.blur(); // hand the keyboard back to the game
     });
     row.append(text, select);
@@ -368,11 +529,15 @@ export class SettingsPanel {
   // Show the current settings in the boxes
   private refresh() {
     for (const [key, input] of this.inputs) input.value = String(settings[key]);
-    this.showTimerBox.checked = settings.showTimer;
-    this.shrinkBox.checked = settings.shrinking;    this.collisionsBox.checked = settings.collisions;
+    if (this.showTimerBox) this.showTimerBox.checked = settings.showTimer;
+    if (this.shrinkBox) this.shrinkBox.checked = settings.shrinking;    this.collisionsBox.checked = settings.collisions;
     this.knockBox.checked = settings.knockOffCars;
     this.slowBox.checked = settings.slowMo;
-    this.botRespawnBox.checked = settings.botRespawn;    this.shadowsBox.checked = settings.shadows;
+    if (this.botRespawnBox) this.botRespawnBox.checked = settings.botRespawn;
+    if (this.clearBox) this.clearBox.checked = settings.blurClearPlatform;
+    if (this.outlineColor) this.outlineColor.value = "#" + settings.blurOutlineColor.toString(16).padStart(6, "0");    this.shadowsBox.checked = settings.shadows;
     for (const [key, select] of this.selects) select.value = settings[key];
+    const plain = settings.theme === "newblur"; // cyberpunk 7: no power-ups, no bots
+    for (const row of this.combatRows) (row as HTMLElement).style.display = plain ? "none" : "";
   }
 }

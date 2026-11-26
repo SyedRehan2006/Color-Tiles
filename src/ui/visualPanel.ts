@@ -9,6 +9,58 @@ import { CAMERA_PARAMS } from "../render/chaseCamera";
 import { BAKED_CONFIG } from "../render/bakedConfig";
 import { POKI } from "../build";
 import { POKI_VISUAL } from "../pokiConfig";
+import { modeFromUrl, readModeSave, storageKey } from "../game/mode";
+import { GLASS } from "../render/glassArena";
+import { onThemeSwitch } from "../game/settings";
+
+// Blur mode: every theme keeps its own full copy of the look (all the values in this panel, camera and glass
+// included). The current theme's values are the live ones; the others wait here, saved under their theme.
+// A Blur theme seen for the first time starts from: new blur = the Color Tiles cyberpunk 6 look (the values
+// saved in Color Tiles), the cyberpunk ones = the look they shared until now.
+const THEMES_KEY = "car-color-tiles-visual-themes";
+let lookByTheme: Record<string, VisualConfig> = {};
+onThemeSwitch((from, to) => {
+  if (!BLUR) return;
+  if (Object.keys(lookByTheme).length === 0) {
+    // First switch ever: the cyberpunk themes were sharing the current look, so each gets a copy of it
+    for (const t of ["cyberpunk3", "cyberpunk4", "cyberpunk5", "cyberpunk6"]) lookByTheme[t] = structuredClone(currentConfig());
+  }
+  lookByTheme[from] = structuredClone(currentConfig());
+  if (lookByTheme[to]) applyConfig(structuredClone(lookByTheme[to]));
+  else if (to === "newblur") applyConfig(colorTilesLook());
+  else applyConfig(structuredClone(DEFAULTS));
+  try {
+    localStorage.setItem(storageKey(THEMES_KEY), JSON.stringify(lookByTheme));
+  } catch {
+    // storage blocked: the looks just won't be remembered
+  }
+  save();
+});
+
+// The look as saved in Color Tiles mode (its own save), on top of the defaults
+function colorTilesLook(): Partial<VisualConfig> {
+  const look = structuredClone(DEFAULTS) as Partial<VisualConfig>;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY); // the Color Tiles save has no mode suffix
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<VisualConfig>;
+      delete saved.camera;
+      delete saved.glass; // the Blur platform look is not part of Color Tiles
+      Object.assign(look, saved);
+    }
+    const cam = localStorage.getItem(CAMERA_KEY);
+    if (cam) look.camera = JSON.parse(cam);
+  } catch {
+    // a damaged save: just the defaults
+  }
+  return look;
+}
+
+// Blur mode: the tile groups are left out and the glass platform group is shown instead
+const BLUR = modeFromUrl() === "blur";
+// Group titles name the themes they apply to; Blur mode also has cyberpunk 7 (it works like cyberpunk 6)
+const withC7 = (title: string) =>
+  BLUR ? title.replace("(cyberpunk 5, 6)", "(cyberpunk 5-7)").replace("(cyberpunk 6)", "(cyberpunk 6, 7)").replace("(cyberpunk 3-6)", "(cyberpunk 3-7)") : title;
 
 // A second button (palette icon, next to the gear) that opens a panel for tuning the cyberpunk 2 and 3 looks live:
 // the neon tiles and glow (shared by both), the cyberpunk 2 sky/light colors, and the cyberpunk 3 scenery. Values are saved in this browser. "Copy values"
@@ -60,6 +112,7 @@ const DEFAULTS = {
   edgefx: { ...edgefx },
   speedfx: { ...speedfx },
   camera: cameraNow(),
+  glass: { ...GLASS },
 };
 
 interface VisualConfig {
@@ -78,6 +131,7 @@ interface VisualConfig {
   edgefx: EdgeFxParams;
   speedfx: SpeedFxParams;
   camera: CameraConfig;
+  glass: typeof GLASS;
 }
 interface CameraConfig { distance: number; height: number; lookAhead: number; lookHeight: number; fov: number }
 
@@ -98,6 +152,7 @@ function currentConfig(): VisualConfig {
     edgefx: { ...edgefx },
     speedfx: { ...speedfx },
     camera: cameraNow(),
+    glass: { ...GLASS },
   };
 }
 
@@ -122,6 +177,7 @@ function applyConfig(c: Partial<VisualConfig>) {
   if (Array.isArray(c.palette5)) c.palette5.forEach((v, i) => { if (typeof v === "number") PALETTES.cyberpunk5[i] = v; });
   if (Array.isArray(c.palette4)) c.palette4.forEach((v, i) => { if (typeof v === "number") PALETTES.cyberpunk4[i] = v; });
   if (c.camera) Object.assign(CAMERA_PARAMS, c.camera);
+  if (c.glass) Object.assign(GLASS, c.glass);
 }
 
 // Call once at startup, before the first applyLook()
@@ -131,13 +187,17 @@ export function loadVisualConfig() {
     return;
   }
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    if (BLUR) {
+      const looks = localStorage.getItem(storageKey(THEMES_KEY));
+      if (looks) lookByTheme = JSON.parse(looks);
+    }
+    const raw = readModeSave(STORAGE_KEY); // one save per game mode
     if (raw) {
       const saved = JSON.parse(raw) as Partial<VisualConfig>;
       delete saved.camera; // the camera has its own save (below), so old saved angles don't hide the new default
       applyConfig(saved);
     }
-    const cam = localStorage.getItem(CAMERA_KEY);
+    const cam = readModeSave(CAMERA_KEY);
     if (cam) applyConfig({ camera: JSON.parse(cam) });
   } catch {
     // Ignore a missing or damaged save
@@ -146,8 +206,8 @@ export function loadVisualConfig() {
 
 function save() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(currentConfig()));
-    localStorage.setItem(CAMERA_KEY, JSON.stringify(currentConfig().camera));
+    localStorage.setItem(storageKey(STORAGE_KEY), JSON.stringify(currentConfig()));
+    localStorage.setItem(storageKey(CAMERA_KEY), JSON.stringify(currentConfig().camera));
   } catch {
     // Storage can be blocked; the values just won't be remembered
   }
@@ -188,6 +248,7 @@ export class VisualPanel {
 
     // Tiles
     const tiles = this.group("Tiles (cyberpunk 2 and 3)");
+    this.tilesOnly(tiles);
     this.gate(tiles, ["cyberpunk2", "cyberpunk3"]);
     this.slider(tiles, "Neon brightness", () => neon.brightness, (v) => (neon.brightness = v), 0.5, 3, 0.05);
     this.slider(tiles, "Fill softness", () => neon.fillSoftness, (v) => (neon.fillSoftness = v), 0, 1, 0.01);
@@ -201,6 +262,7 @@ export class VisualPanel {
     // The eight neon colors
     // (cyberpunk 2 and 3 share one set of colors, cyberpunk 4 has its own)
     const colors = this.group("Tile colors (this theme)");
+    this.tilesOnly(colors);
     const pal = () =>
       isGlassTheme(settings.theme) ? PALETTES.cyberpunk5 : settings.theme === "cyberpunk4" ? PALETTES.cyberpunk4 : PALETTES.cyberpunk2;
     TILE_COLORS.forEach((c, i) => {
@@ -209,6 +271,7 @@ export class VisualPanel {
 
     // Glow
     const glow = this.group("Glow (bloom)");
+    this.gate(glow, ["cyberpunk2", "cyberpunk3", "cyberpunk4", "cyberpunk5", "cyberpunk6"]); // the neon themes
     this.toggle(glow, "Bloom on", () => neon.bloomEnabled, (v) => (neon.bloomEnabled = v));
     this.slider(glow, "Strength", () => neon.bloomStrength, (v) => (neon.bloomStrength = v), 0, 3, 0.05);
     this.slider(glow, "Radius", () => neon.bloomRadius, (v) => (neon.bloomRadius = v), 0, 1, 0.01);
@@ -241,7 +304,7 @@ export class VisualPanel {
       this.gate(g, ["cyberpunk3", "cyberpunk4", "cyberpunk5", "cyberpunk6"]);
       return g;
     };
-    const gSky = grp("Sky (cyberpunk 3-6)");
+    const gSky = grp(withC7("Sky (cyberpunk 3-6)"));
     co(gSky, "Top", "skyTop");
     co(gSky, "Middle", "skyMid");
     co(gSky, "Horizon", "skyHorizon");
@@ -291,6 +354,7 @@ export class VisualPanel {
         this.toggle(g, label, () => wr[k] as boolean, (v) => (wr[k] = v));
       const gw = this.group(title);
       this.gate(gw, themes);
+      this.tilesOnly(gw);
       if (!glass) {
         const presets = document.createElement("div");
         presets.className = "vp-actions";
@@ -337,12 +401,35 @@ export class VisualPanel {
     platformGroup("Platform (cyberpunk 4)", ["cyberpunk4"], wire, false);
     platformGroup("Glass platform (cyberpunk 5, 6)", ["cyberpunk5", "cyberpunk6"], wire5, true);
 
+    // Blur mode: the big glass platform (src/render/glassArena.ts)
+    if (BLUR) {
+      const gg = this.group("Blur glass platform (when Settings > Clear platform is off)");
+      const g = GLASS as unknown as Record<string, number>;
+      const gs = (label: string, k: keyof typeof GLASS, min: number, max: number, step: number) =>
+        this.slider(gg, label, () => g[k], (v) => (g[k] = v), min, max, step);
+      const gc = (label: string, k: keyof typeof GLASS) => this.color(gg, label, () => g[k], (v) => (g[k] = v));
+      gc("Glass color", "tint");
+      gs("Opacity (0 clear .. 1 solid)", "opacity", 0, 1, 0.01);
+      gs("Sky reflection", "skyTint", 0, 3, 0.05);
+      gc("Grid line color", "lineColor");
+      gs("Grid line brightness", "lineBrightness", 0, 4, 0.05);
+      gs("Grid spacing (m)", "lineSpacing", 2, 40, 0.5);
+      gs("Grid line width (px)", "lineWidth", 0.5, 4, 0.1);
+      gs("Bright line every", "majorEvery", 1, 20, 1);
+      gs("Bright line brightness", "majorBrightness", 0, 4, 0.05);
+      gc("Edge rim color", "rimColor");
+      gs("Edge rim brightness", "rimBrightness", 0, 5, 0.05);
+      gs("Edge rim width (m)", "rimWidth", 0, 2, 0.05);
+      gs("Edge glow reach (m)", "rimGlow", 0, 30, 0.5);
+      gc("Slab side color", "sideColor");
+    }
+
     // Cyberpunk 5 extras: reflections and the color grade
-    const gRef = this.group("Reflections (cyberpunk 5, 6)");
+    const gRef = this.group(withC7("Reflections (cyberpunk 5, 6)"));
     this.gate(gRef, ["cyberpunk5", "cyberpunk6"]);
     this.toggle(gRef, "Car reflections", () => reflection.enabled, (v) => (reflection.enabled = v));
     this.slider(gRef, "Reflection strength", () => reflection.strength, (v) => (reflection.strength = v), 0, 3, 0.05);
-    const gGrade = this.group("Color grade (cyberpunk 5, 6)");
+    const gGrade = this.group(withC7("Color grade (cyberpunk 5, 6)"));
     this.gate(gGrade, ["cyberpunk5", "cyberpunk6"]);
     this.toggle(gGrade, "Color grade on", () => grade.enabled, (v) => (grade.enabled = v));
     this.color(gGrade, "Shadow tint", () => grade.shadowColor, (v) => (grade.shadowColor = v));
@@ -355,7 +442,7 @@ export class VisualPanel {
     this.slider(gGrade, "Color fringing", () => grade.chromatic, (v) => (grade.chromatic = v), 0, 0.03, 0.001);
     this.slider(gGrade, "Film grain", () => grade.grain, (v) => (grade.grain = v), 0, 0.2, 0.005);
 
-    const gTire = this.group("Tire effects (cyberpunk 5, 6)");
+    const gTire = this.group(withC7("Tire effects (cyberpunk 5, 6)"));
     this.gate(gTire, ["cyberpunk5", "cyberpunk6"]);
     this.toggle(gTire, "Tire effects on", () => tirefx.enabled, (v) => (tirefx.enabled = v));
     this.toggle(gTire, "Skid marks", () => tirefx.marks, (v) => (tirefx.marks = v));
@@ -374,7 +461,7 @@ export class VisualPanel {
     this.slider(gTire, "Spark amount", () => tirefx.sparkAmount, (v) => (tirefx.sparkAmount = v), 0.1, 3, 0.05);
 
     // All themes: sparks and dust from the tyres when a car scrapes over a tile edge
-    const gEdge = this.group("Edge sparks and dust (all themes)");
+    const gEdge = this.group(BLUR ? "Edge sparks and dust (platform edge)" : "Edge sparks and dust (all themes)");
     this.toggle(gEdge, "Edge effects on", () => edgefx.enabled, (v) => (edgefx.enabled = v));
     this.toggle(gEdge, "Dust", () => edgefx.dust, (v) => (edgefx.dust = v));
     this.slider(gEdge, "Dust amount", () => edgefx.dustAmount, (v) => (edgefx.dustAmount = v), 0.1, 3, 0.05);
@@ -389,7 +476,7 @@ export class VisualPanel {
     this.toggle(gEdge, "Burst when going over", () => edgefx.burst, (v) => (edgefx.burst = v));
 
     // Cyberpunk 6 only: speed effects
-    const gSpeed = this.group("Speed effects (cyberpunk 6)");
+    const gSpeed = this.group(withC7("Speed effects (cyberpunk 6)"));
     this.gate(gSpeed, ["cyberpunk6"]);
     const sp = (label: string, k: keyof SpeedFxParams, min: number, max: number, step: number) =>
       this.slider(gSpeed, label, () => speedfx[k] as number, (v) => ((speedfx as unknown as Record<string, number>)[k] = v), min, max, step);
@@ -461,9 +548,15 @@ export class VisualPanel {
 
   // Show the current values in the controls (call after the theme or time of day changes)
   refresh() {
-    this.warn.style.display = isNeonTheme(settings.theme) ? "none" : "block";
-    for (const g of this.gated) g.el.style.display = g.themes.includes(settings.theme) ? "" : "none";
+    this.warn.style.display = isNeonTheme(settings.theme) || BLUR ? "none" : "block";
+    const shown = settings.theme === "newblur" ? "cyberpunk6" : settings.theme; // new blur has the cyberpunk 6 groups
+    for (const g of this.gated) g.el.style.display = g.themes.includes(shown) ? "" : "none";
     for (const r of this.refreshers) r();
+  }
+
+  // Groups that only make sense with tiles: removed in Blur mode
+  private tilesOnly(el: HTMLElement) {
+    if (BLUR) el.remove();
   }
 
   private gate(el: HTMLElement, themes: string[]) {

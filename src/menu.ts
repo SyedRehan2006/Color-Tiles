@@ -9,6 +9,7 @@ import { audio } from "./audio/audio";
 import { sfx } from "./audio/sfx";
 import { music } from "./audio/music";
 import { installButtonClicks, mountMuteButton } from "./audio/audioUi";
+import { MODES, loadMenuMode, saveMenuMode, type GameMode } from "./game/mode";
 
 // The main menu page (index.html): a synthwave backdrop with a small 4x4 platform and your car on the right.
 // It is its own page with its own scene: Play just navigates to game.html.
@@ -160,10 +161,39 @@ mountMuteButton(14);
 music.setIntensity(0.45);
 music.play();
 
+// Mode selector: one button per mode, the chosen one is lit. Left/Right arrows (or A/D) switch too.
+let mode: GameMode = loadMenuMode();
+const modeBox = document.getElementById("modes")!;
+const modeButtons = MODES.map((m) => {
+  const b = document.createElement("button");
+  b.className = "mode";
+  b.type = "button";
+  b.textContent = m.name;
+  b.addEventListener("click", () => {
+    setMode(m.id);
+    b.blur(); // so Enter starts the game instead of clicking the button again
+  });
+  modeBox.appendChild(b);
+  return b;
+});
+function setMode(m: GameMode) {
+  mode = m;
+  saveMenuMode(m);
+  MODES.forEach((info, i) => modeButtons[i].classList.toggle("on", info.id === m));
+}
+setMode(mode);
+
 const play = () => {
-  location.href = "game.html"; // relative, so it works under the /Color-Tiles/ base path
+  location.href = `game.html?mode=${mode}`; // relative, so it works under the /Color-Tiles/ base path
 };
 document.getElementById("play")!.addEventListener("click", play);
 window.addEventListener("keydown", (e) => {
   if (e.code === "Enter" || e.code === "NumpadEnter") play();
+  const step = e.code === "ArrowLeft" || e.code === "KeyA" ? -1 : e.code === "ArrowRight" || e.code === "KeyD" ? 1 : 0;
+  if (step !== 0) {
+    const i = MODES.findIndex((m) => m.id === mode);
+    const next = MODES[(i + step + MODES.length) % MODES.length].id;
+    if (next !== mode) sfx.click();
+    setMode(next);
+  }
 });

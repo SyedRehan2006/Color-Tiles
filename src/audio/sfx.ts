@@ -140,6 +140,80 @@ export const sfx = {
     audio.tone({ f: 2093, dur: 0.9, type: "sine", vol: 0.1, at: 0.5 });
   },
 
+  // ---- Blur mode combat (docs/mechanics/07_blur_combat.md) ----
+
+  /** Took a power-up: a quick bright chirp */
+  pickup() {
+    audio.tone({ f: 880, to: 1760, dur: 0.12, type: "triangle", vol: 0.22 });
+    audio.tone({ f: 1320, dur: 0.1, type: "sine", vol: 0.12, at: 0.06 });
+  },
+
+  /** A power-up fired (or used). vol/pan for other cars. */
+  power(kind: string, vol = 1, pan = 0) {
+    switch (kind) {
+      case "surge":
+        audio.noise({ dur: 0.9, vol: 0.35 * vol, filter: "bandpass", f: 400, to: 2600, q: 0.8, pan });
+        audio.tone({ f: 110, to: 330, dur: 0.8, type: "sawtooth", vol: 0.14 * vol, lp: 1200, pan });
+        break;
+      case "seeker":
+        audio.tone({ f: 300, to: 1200, dur: 0.25, type: "square", vol: 0.16 * vol, lp: 3000, pan });
+        audio.noise({ dur: 0.3, vol: 0.18 * vol, filter: "highpass", f: 2500, pan });
+        break;
+      case "darts":
+        for (let i = 0; i < 3; i++) audio.tone({ f: 1500, to: 500, dur: 0.07, type: "square", vol: 0.12 * vol, at: i * 0.12, lp: 4000, pan });
+        break;
+      case "trap":
+        audio.tone({ f: 420, to: 260, dur: 0.12, type: "triangle", vol: 0.2 * vol, pan });
+        break;
+      case "storm":
+        audio.noise({ dur: 0.6, vol: 0.3 * vol, filter: "bandpass", f: 3000, to: 800, q: 4, pan });
+        audio.tone({ f: 60, dur: 0.6, type: "sawtooth", vol: 0.12 * vol, lp: 600, pan });
+        break;
+      case "barrier":
+        audio.tone({ f: 330, to: 660, dur: 0.35, type: "sine", vol: 0.25 * vol, pan });
+        audio.tone({ f: 990, dur: 0.4, type: "sine", vol: 0.1 * vol, at: 0.1, pan });
+        break;
+      case "patch":
+        [523, 659, 784].forEach((f, i) => audio.tone({ f, dur: 0.12, type: "triangle", vol: 0.2 * vol, at: i * 0.07, pan }));
+        break;
+      case "pulse":
+        audio.tone({ f: 200, to: 600, dur: 0.35, type: "sine", vol: 0.18 * vol, pan }); // the charge; the blast is boom()
+        break;
+    }
+  },
+
+  /** A trap or a pulse goes off */
+  boom(vol = 1, pan = 0) {
+    audio.noise({ dur: 0.5, vol: 0.5 * vol, filter: "lowpass", f: 1800, to: 120, pan });
+    audio.tone({ f: 120, to: 35, dur: 0.45, type: "sine", vol: 0.5 * vol, pan });
+  },
+
+  /** A car takes a hit. heavy: big hits sound bigger. */
+  hit(heavy: boolean, vol = 1, pan = 0) {
+    if (!audio.allow("hit", 50)) return;
+    audio.noise({ dur: heavy ? 0.3 : 0.12, vol: (heavy ? 0.5 : 0.3) * vol, filter: "bandpass", f: heavy ? 900 : 1800, to: 300, q: 1, pan });
+    audio.tone({ f: heavy ? 160 : 260, to: 60, dur: heavy ? 0.3 : 0.12, type: "square", vol: 0.18 * vol, lp: 1200, pan });
+  },
+
+  /** A shield soaked up a hit */
+  blocked(vol = 1, pan = 0) {
+    audio.tone({ f: 1400, to: 900, dur: 0.18, type: "sine", vol: 0.25 * vol, pan });
+    audio.tone({ f: 2100, dur: 0.12, type: "triangle", vol: 0.1 * vol, pan });
+  },
+
+  /** A car is wrecked: a big explosion */
+  wreck(vol = 1, pan = 0) {
+    audio.noise({ dur: 1.2, vol: 0.7 * vol, filter: "lowpass", f: 2500, to: 80, attack: 0.005, pan });
+    audio.tone({ f: 90, to: 28, dur: 1.0, type: "sine", vol: 0.6 * vol, pan });
+    audio.noise({ dur: 0.6, vol: 0.2 * vol, filter: "highpass", f: 3000, at: 0.05, pan });
+  },
+
+  /** Points for you (wreck, knock-off): a short rising pair */
+  score() {
+    audio.tone({ f: 784, dur: 0.08, type: "triangle", vol: 0.18 });
+    audio.tone({ f: 1175, dur: 0.14, type: "triangle", vol: 0.18, at: 0.07 });
+  },
+
   /** You are out: a slow descending line */
   lose() {
     audio.duckMusic(3);

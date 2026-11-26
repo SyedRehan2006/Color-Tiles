@@ -5,7 +5,15 @@ export interface DriveInput {
   jumpPressed: boolean; // one-shot, true for exactly one read after a press
 }
 
+// Blur mode power-ups: one-shot presses, read once per physics tick
+export interface CombatInput {
+  fire: boolean; // E: fire the selected power-up forward
+  fireBack: boolean; // R: fire it backward
+  cycle: boolean; // Q: select the next slot
+}
+
 const GAME_KEYS = new Set([
+  "KeyE", "KeyR", "KeyQ",
   "KeyW", "KeyA", "KeyS", "KeyD",
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
   "Space", "ShiftLeft", "ShiftRight",
@@ -14,6 +22,7 @@ const GAME_KEYS = new Set([
 export class KeyboardInput {
   private held = new Set<string>();
   private jumpLatched = false;
+  private combat: CombatInput = { fire: false, fireBack: false, cycle: false };
 
   constructor() {
     window.addEventListener("keydown", this.onKeyDown);
@@ -50,6 +59,11 @@ export class KeyboardInput {
     if ((e.code === "ShiftLeft" || e.code === "ShiftRight") && !e.repeat) {
       this.jumpLatched = true;
     }
+    if (!e.repeat) {
+      if (e.code === "KeyE") this.combat.fire = true;
+      if (e.code === "KeyR") this.combat.fireBack = true;
+      if (e.code === "KeyQ") this.combat.cycle = true;
+    }
     this.held.add(e.code);
   };
 
@@ -59,8 +73,16 @@ export class KeyboardInput {
     this.held.delete(e.code);
   };
 
+  // Call once per physics tick (Blur mode). Consumes the presses.
+  readCombat(): CombatInput {
+    const c = this.combat;
+    this.combat = { fire: false, fireBack: false, cycle: false };
+    return c;
+  }
+
   private clear = () => {
     this.held.clear();
     this.jumpLatched = false;
+    this.combat = { fire: false, fireBack: false, cycle: false };
   };
 }

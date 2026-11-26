@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { Particles } from "./tireFx";
 import { edgefx } from "./fxParams";
+import { groundAt } from "../game/ground";
 import type { Racer } from "../game/racer";
 
 // Dust and sparks thrown up from the tyres while a car scrapes over a tile edge, and a small burst when it
@@ -41,7 +42,7 @@ export class EdgeFx {
 
   private spark(x: number, z: number, vx: number, vz: number, up: number, spread: number) {
     this.sparks.spawn(
-      x, 0.06, z,
+      x, groundAt(x, z) + 0.06, z,
       vx * 0.3 + (Math.random() - 0.5) * spread, up * (0.5 + Math.random()), vz * 0.3 + (Math.random() - 0.5) * spread,
       this.time, 0.25 + Math.random() * 0.25, edgefx.sparkSize, this.sparkColor,
     );
@@ -98,7 +99,7 @@ export class EdgeFx {
       const speed = Math.hypot(v.x, v.z);
       // Scraping: leaning over the edge while moving, or a tumbling car still sliding along the tile
       const leaning = !r.tumbling && r.leanAmount > LEAN_MIN && speed > 1.5;
-      const sliding = r.tumbling && r.y < 0.8 * r.carScale + 0.3 && speed > 3;
+      const sliding = r.tumbling && r.y - groundAt(r.x, r.z) < 0.8 * r.carScale + 0.3 && speed > 3;
       if (!leaning && !sliding) continue;
 
       let a = this.acc.get(r);

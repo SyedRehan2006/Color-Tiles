@@ -25,8 +25,9 @@ export class TumbleFloor {
   // Call every physics tick before world.step(): make the tiles around each tumbling car solid, and
   // remove the ones nobody needs any more (or that vanished, so a car falls through a vanished tile).
   sync(racers: Racer[]) {
-    const wanted = new Set<number>();
     const g = this.grid;
+    if (g.bowl) return this.syncBowl(racers);
+    const wanted = new Set<number>();
     for (const r of racers) {
       if (!r.tumbling || r.fallen) continue;
       const col = Math.floor((r.x - g.origin) / g.tileSize);
@@ -65,5 +66,40 @@ export class TumbleFloor {
   clear() {
     for (const collider of this.colliders.values()) this.world.removeCollider(collider, false);
     this.colliders.clear();
+    if (this.bowlCollider) this.world.removeCollider(this.bowlCollider, false);
+    this.bowlCollider = null;
+  }
+
+  // Blur bowl: one triangle-mesh collider shaped like the whole bowl (made once, while anyone tumbles)
+  private bowlCollider: RAPIER.Collider | null = null;
+  private syncBowl(racers: Racer[]) {
+    if (this.bowlCollider || !racers.some((r) => r.tumbling && !r.fallen)) return;
+    const g = this.grid;
+    const R = g.bowl!.radius;
+    const RINGS = 48;
+    const SEGS = 96;
+    const verts: number[] = [0, 0, 0]; // center
+    for (let i = 1; i <= RINGS; i++) {
+      const r = (R * i) / RINGS;
+      for (let j = 0; j < SEGS; j++) {
+        const a = (j / SEGS) * Math.PI * 2;
+        const x = Math.cos(a) * r;
+        const z = Math.sin(a) * r;
+        verts.push(x, g.heightAt(x, z), z);
+      }
+    }
+    const idx: number[] = [];
+    const at = (i: number, j: number) => 1 + (i - 1) * SEGS + (j % SEGS);
+    for (let j = 0; j < SEGS; j++) idx.push(0, at(1, j + 1), at(1, j));
+    for (let i = 1; i < RINGS; i++) {
+      for (let j = 0; j < SEGS; j++) {
+        idx.push(at(i, j), at(i, j + 1), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j));
+      }
+    }
+    const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(verts), new Uint32Array(idx))
+      .setFriction(0.5)
+      .setRestitution(0.1)
+      .setCollisionGroups(GROUP_TILE);
+    this.bowlCollider = this.world.createCollider(desc);
   }
 }

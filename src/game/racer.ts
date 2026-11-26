@@ -71,6 +71,11 @@ export class Racer {
   // Visual lean from wheels hanging over an edge (radians, car's own axes)
   private leanPitch = 0;
   private leanRoll = 0;
+  // Bowl: tilt with the slope under the car (kept apart from the edge lean, which drives the edge sparks)
+  private slopePitch = 0;
+  private slopeRoll = 0;
+  private slopeEuler = new THREE.Euler();
+  private slopeQuat = new THREE.Quaternion();
   private leanEuler = new THREE.Euler();
   private leanQuat = new THREE.Quaternion();
   private pivotX = 0; // where the car tips over (car's own axes, meters from its center)
@@ -78,6 +83,12 @@ export class Racer {
   private pivot = new THREE.Vector3();
   private pivotRotated = new THREE.Vector3();
   private pivotOffset = new THREE.Vector3();
+  // Visual barrel roll when a car is hit hard (Blur mode). Purely visual: the body stays level.
+  private flipTime = 0; // s left of the roll
+  private flipLength = 1;
+  private flipDir = 1; // +1 or -1: which way it rolls
+  private flipQuat = new THREE.Quaternion();
+  private flipAxis = new THREE.Vector3(0, 0, 1);
 
   // A dim upside-down copy under the glass (cyberpunk 5). Hidden unless switched on and over solid tiles.
   private reflection = new THREE.Group();
@@ -259,7 +270,7 @@ export class Racer {
     const p = this.body.translation();
     this.body.setEnabledRotations(false, true, false, true);
     this.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
-    this.body.setTranslation({ x: p.x, y: 0.25 * this.scale, z: p.z }, true);
+    this.body.setTranslation({ x: p.x, y: this.grid.heightAt(p.x, p.z) + 0.25 * this.scale, z: p.z }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     const v = this.body.linvel();
     this.body.setLinvel({ x: v.x, y: 0, z: v.z }, true);
@@ -295,7 +306,7 @@ export class Racer {
     }
     // Landed back on the platform and calm: drive again (a car resting on the tiles must never stay stuck)
     const v = this.body.linvel();
-    const calm = Math.hypot(v.x, v.y, v.z) < 1 && p.y < 0.6 * this.scale + 0.3;
+    const calm = Math.hypot(v.x, v.y, v.z) < 1 && p.y - this.grid.heightAt(p.x, p.z) < 0.6 * this.scale + 0.3;
     if (s.coverage >= settings.edgeSupport && calm) {
       this.settle += dt;
       if (this.settle >= SETTLE_TIME) this.endTumble();
@@ -319,7 +330,7 @@ export class Racer {
     this.leanPitch = 0;
     this.leanRoll = 0;
     this.body.setEnabled(true);
-    this.body.setTranslation({ x, y: RESPAWN_HEIGHT, z }, true);
+    this.body.setTranslation({ x, y: this.grid.heightAt(x, z) + RESPAWN_HEIGHT, z }, true); // above the local floor (bowl)
     this.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
@@ -398,8 +409,18 @@ export class Racer {
   updateLean(dt: number) {
     let targetPitch = 0;
     let targetRoll = 0;
+    let slopeP = 0;
+    let slopeR = 0;
     // Only while resting on the floor: in the air or after a fall the car does not lean
-    if (!this.fallen && !this.tumbling && this.mesh.visible && this.y < 0.25 * this.scale + 0.3) {
+    const floor = this.grid.heightAt(this.x, this.z);
+    if (!this.fallen && !this.tumbling && this.mesh.visible && this.y - floor < 0.25 * this.scale + 0.3) {
+      // Bowl: tilt with the slope under the car (nose up going uphill, high side up when across it)
+      if (this.grid.bowl) {
+        const g = this.grid.gradAt(this.x, this.z);
+        const y0 = this.yaw;
+        slopeP = Math.atan(g.gx * -Math.sin(y0) + g.gz * -Math.cos(y0));
+        slopeR = Math.atan(g.gx * Math.cos(y0) + g.gz * -Math.sin(y0));
+      }
       const yaw = this.yaw;
       const fx = -Math.sin(yaw);
       const fz = -Math.cos(yaw);
@@ -446,10 +467,19 @@ export class Racer {
     const k = 1 - Math.exp(-LEAN_SPEED * dt);
     this.leanPitch += (targetPitch - this.leanPitch) * k;
     this.leanRoll += (targetRoll - this.leanRoll) * k;
+    this.slopePitch += (slopeP - this.slopePitch) * k;
+    this.slopeRoll += (slopeR - this.slopeRoll) * k;
+  }
+
+  // Start a full barrel roll lasting `seconds` (Blur mode: a car hit by a Seeker)
+  flip(seconds: number, dir = Math.random() < 0.5 ? 1 : -1) {
+    this.flipTime = seconds;
+    this.flipLength = seconds;
+    this.flipDir = dir;
   }
 
   // Place the mesh part-way between the last two physics states
-  render(alpha: number) {
+  render(alpha: number, dt = 0) {
     this.mesh.position.lerpVectors(this.prevPos, this.currPos, alpha);
     this.mesh.quaternion.slerpQuaternions(this.prevQuat, this.currQuat, alpha);
     // Lean on top of the heading (in the car's own axes)
@@ -462,14 +492,50 @@ export class Racer {
     this.pivotOffset.applyQuaternion(this.mesh.quaternion); // into world space (heading only, before the lean)
     this.mesh.position.add(this.pivotOffset);
     this.mesh.quaternion.multiply(this.leanQuat);
+    if (this.slopePitch !== 0 || this.slopeRoll !== 0) {
+      this.slopeEuler.set(this.slopePitch, 0, this.slopeRoll);
+      this.slopeQuat.setFromEuler(this.slopeEuler);
+      this.mesh.quaternion.multiply(this.slopeQuat);
+    }
+    if (this.flipTime > 0) {
+      this.flipTime = Math.max(0, this.flipTime - dt);
+      const k = 1 - this.flipTime / this.flipLength; // 0 .. 1
+      const eased = k * k * (3 - 2 * k);
+      this.flipQuat.setFromAxisAngle(this.flipAxis, eased * Math.PI * 2 * this.flipDir);
+      this.mesh.quaternion.multiply(this.flipQuat);
+    }
     // The reflection only shows while the car is resting over solid tiles (not while falling or over a gap)
-    const show = this.reflectionOn && !this.tumbling && this.mesh.visible &&this.y < 1.2 && this.grid.isFootprintSolid(this.x, this.z, this.yaw, this.halfWidth, this.halfLength, 0.9);
+    const floor = this.grid.heightAt(this.x, this.z);
+    const show = this.reflectionOn && !this.tumbling && this.mesh.visible && this.y - floor < 0.25 * this.scale + 0.95 && this.grid.isFootprintSolid(this.x, this.z, this.yaw, this.halfWidth, this.halfLength, 0.9);
     this.reflection.visible = show;
     if (show) {
       this.mesh.updateMatrix();
-      this.reflection.matrix.copy(MIRROR).multiply(this.mesh.matrix);
+      if (this.grid.bowl) {
+        // Bowl: mirror across the surface right under the car (flat bottom, track, or the slope of the wall)
+        const g = this.grid.gradAt(this.x, this.z);
+        this.mirrorAcross(this.x, floor, this.z, -g.gx, 1, -g.gz);
+        this.reflection.matrix.copy(this.mirror).multiply(this.mesh.matrix);
+      } else {
+        this.reflection.matrix.copy(MIRROR).multiply(this.mesh.matrix);
+      }
       this.reflection.matrixWorldNeedsUpdate = true;
     }
+  }
+
+  // A mirror across the plane through (px, py, pz) with normal (nx, ny, nz): p' = p - 2((p - P).n) n
+  private mirror = new THREE.Matrix4();
+  private mirrorAcross(px: number, py: number, pz: number, nx: number, ny: number, nz: number) {
+    const len = Math.hypot(nx, ny, nz);
+    nx /= len;
+    ny /= len;
+    nz /= len;
+    const d = 2 * (px * nx + py * ny + pz * nz);
+    this.mirror.set(
+      1 - 2 * nx * nx, -2 * nx * ny, -2 * nx * nz, d * nx,
+      -2 * ny * nx, 1 - 2 * ny * ny, -2 * ny * nz, d * ny,
+      -2 * nz * nx, -2 * nz * ny, 1 - 2 * nz * nz, d * nz,
+      0, 0, 0, 1,
+    );
   }
 
   dispose() {

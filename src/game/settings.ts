@@ -2,6 +2,7 @@
 // No Three.js or DOM code here except the localStorage save, which is wrapped in try/catch.
 import { POKI } from "../build";
 import { POKI_SETTINGS } from "../pokiConfig";
+import { readModeSave, storageKey } from "./mode";
 
 export interface RoundSettings {
   roamTime: number; // "get ready": s of free driving between rounds
@@ -50,9 +51,37 @@ export interface DriveSettings {
   carScale: number; // size multiplier for every car: model, collider and footprint (1 = 1 x 2 m)
 }
 
+// Blur mode only (docs/mechanics/06_blur_mode.md). Size rebuilds the platform; the rest apply live.
+export interface BlurSettings {
+  blurSize: number; // m across the glass platform (the mountains start at 2 x mountainDistance across)
+  blurRespawnDelay: number; // s after a fall before the car drops back in
+  blurSpawnRadius: number; // m around the middle where cars drop in
+  blurBotSpeed: number; // bots cruise at this share of top speed (skill adds a little on top)
+  // Clear platform: fully see-through, only the edge outline shows (off = the tinted glass with grid lines)
+  blurOutlineColor: number; // 0xRRGGBB
+  blurOutlineBrightness: number;
+  blurOutlineWidth: number; // m, the solid line at the very edge
+  blurOutlineGlow: number; // m, how far the glow reaches in from the edge
+  blurOutlineGlowStrength: number; // 0 = no glow, just the line
+  blurOutlinePulse: number; // 0 = steady, 1 = strong slow pulse
+  blurSurfaceHaze: number; // 0 = the surface is invisible, higher = a faint hint of glass
+  // Bowl platform (Platform shape = bowl). The outer radius is half of blurSize. Rebuild + restart.
+  blurBowlTrack: number; // m, width of the flat ring track around the edge
+  blurBowlDepth: number; // m, how high the track sits above the bowl floor
+  blurBowlFloor: number; // m, radius of the flat bottom
+  blurBowlGuides: number; // brightness of the lip line and height rings in the clear look (0 = none)
+  // Power-up combat (docs/mechanics/07_blur_combat.md)
+  blurMatchTime: number; // s per match; most points when it runs out wins (restart to apply)
+  blurPickupCount: number; // pickups on the glass (restart to apply)
+  blurPickupRespawn: number; // s before a taken pickup comes back
+  blurDamage: number; // multiplier on all power-up damage
+  blurKnock: number; // multiplier on all power-up knock-backs
+  blurPickupSize: number; // size of the pickup cards (and how close you must drive to take one)
+}
+
 // Pick-one settings. The panel builds a drop-down from each list.
 export const CHOICES = {
-  theme: ["candy", "cyberpunk", "cyberpunk2", "cyberpunk3", "cyberpunk4", "cyberpunk5", "cyberpunk6"],
+  theme: ["candy", "cyberpunk", "cyberpunk2", "cyberpunk3", "cyberpunk4", "cyberpunk5", "cyberpunk6", "newblur"], // newblur: Blur mode only
   timeOfDay: ["day", "night"],
   tilePalette: ["classic", "themed"], // classic = the original tile colors, themed = colors tuned to the theme
   carShape: ["mixed", "sedan", "truck", "buggy"],
@@ -62,6 +91,7 @@ export const CHOICES = {
   // What the camera does when you have no car to drive: orbit = slow circle around the platform, watch a car = follow a survivor
   fallenCamera: ["orbit", "watch a car"], // you fell and wait for the next round to respawn
   eliminatedCamera: ["watch a car", "orbit"], // you are out of lives
+  blurShape: ["square", "bowl"], // Blur mode platform: the flat square, or a round bowl with a flat track around the edge
 } as const;
 export type ChoiceKey = keyof typeof CHOICES;
 
@@ -85,7 +115,14 @@ export interface CameraSettings {
   eliminatedCamera: (typeof CHOICES.eliminatedCamera)[number];
 }
 
-export interface GameSettings extends RoundSettings, PlatformSettings, MatchSettings, DriveSettings, VisualSettings, TouchSettings, CameraSettings {
+export interface BlurToggles {
+  blurClearPlatform: boolean; // Blur mode: clear platform (outline only) instead of the tinted glass
+  blurShape: (typeof CHOICES.blurShape)[number];
+  // The Blur platform values of the other themes (each theme keeps its own; see THEME_KEYS and switchTheme)
+  blurThemeSaves: Record<string, Partial<GameSettings>>;
+}
+
+export interface GameSettings extends BlurToggles, RoundSettings, PlatformSettings, MatchSettings, DriveSettings, BlurSettings, VisualSettings, TouchSettings, CameraSettings {
   showTimer: boolean; // show the countdown number on screen
   collisions: boolean; // cars bump into each other (off = they drive through each other)
   slowMo: boolean; // slow motion for a moment when the car you watch falls off an edge
@@ -125,6 +162,30 @@ export const DEFAULT_SETTINGS: GameSettings = {
   coastBrake: 3,
   edgeSupport: 0.7,
   edgePull: 25,
+  blurSize: 280,
+  blurRespawnDelay: 1,
+  blurSpawnRadius: 30,
+  blurBotSpeed: 0.55,
+  blurClearPlatform: true,
+  blurOutlineColor: 0xff2bd6,
+  blurOutlineBrightness: 2.2,
+  blurOutlineWidth: 0.35,
+  blurOutlineGlow: 5,
+  blurOutlineGlowStrength: 0.5,
+  blurOutlinePulse: 0.15,
+  blurSurfaceHaze: 0,
+  blurShape: "square",
+  blurThemeSaves: {},
+  blurBowlTrack: 24,
+  blurBowlDepth: 14,
+  blurBowlFloor: 45,
+  blurBowlGuides: 1,
+  blurMatchTime: 180,
+  blurPickupCount: 30,
+  blurPickupRespawn: 6,
+  blurDamage: 1,
+  blurKnock: 1,
+  blurPickupSize: 1,
   showTimer: true,
   collisions: false,
   knockOffCars: true,
@@ -149,7 +210,8 @@ export type NumberSettingKey =
   | Exclude<keyof RoundSettings, "shrinking" | "director" | "shrinkEveryRound">
   | keyof PlatformSettings
   | Exclude<keyof MatchSettings, "botRespawn">
-  | keyof DriveSettings;
+  | keyof DriveSettings
+  | keyof BlurSettings;
 
 export const SETTING_LIMITS: Record<NumberSettingKey, { min: number; max: number }> = {
   roamTime: { min: 1, max: 30 },
@@ -179,6 +241,27 @@ export const SETTING_LIMITS: Record<NumberSettingKey, { min: number; max: number
   coastBrake: { min: 0, max: 15 },
   edgeSupport: { min: 0.3, max: 0.95 },
   edgePull: { min: 0, max: 60 },
+  blurSize: { min: 60, max: 600 },
+  blurRespawnDelay: { min: 0.2, max: 10 },
+  blurSpawnRadius: { min: 5, max: 150 },
+  blurBotSpeed: { min: 0.1, max: 1 },
+  blurOutlineColor: { min: 0, max: 0xffffff },
+  blurOutlineBrightness: { min: 0, max: 6 },
+  blurOutlineWidth: { min: 0, max: 3 },
+  blurOutlineGlow: { min: 0, max: 30 },
+  blurOutlineGlowStrength: { min: 0, max: 2 },
+  blurOutlinePulse: { min: 0, max: 1 },
+  blurSurfaceHaze: { min: 0, max: 0.6 },
+  blurBowlTrack: { min: 6, max: 80 },
+  blurBowlDepth: { min: 0, max: 60 },
+  blurBowlFloor: { min: 0, max: 200 },
+  blurBowlGuides: { min: 0, max: 2 },
+  blurMatchTime: { min: 30, max: 900 },
+  blurPickupCount: { min: 0, max: 80 },
+  blurPickupRespawn: { min: 1, max: 60 },
+  blurDamage: { min: 0, max: 3 },
+  blurKnock: { min: 0, max: 3 },
+  blurPickupSize: { min: 0.4, max: 3 },
 };
 
 // How long the player has to reach a target tile in a given round (1 = the first round)
@@ -191,7 +274,7 @@ const STORAGE_KEY = "car-color-tiles-settings";
 export function saveSettings() {
   if (POKI) return; // the Poki build never stores or reads settings
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(storageKey(STORAGE_KEY), JSON.stringify(settings)); // one save per game mode
   } catch {
     // Storage can be blocked (private window, etc). The settings just won't be remembered.
   }
@@ -204,7 +287,7 @@ export function loadSettings() {
     return;
   }
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readModeSave(STORAGE_KEY);
     if (!raw) return;
     const saved = JSON.parse(raw) as Partial<GameSettings>;
     for (const key of Object.keys(SETTING_LIMITS) as NumberSettingKey[]) {
@@ -231,7 +314,10 @@ export function loadSettings() {
     if (typeof saved.showTimer === "boolean") settings.showTimer = saved.showTimer;
     if (typeof saved.collisions === "boolean") settings.collisions = saved.collisions;
     if (typeof saved.knockOffCars === "boolean") settings.knockOffCars = saved.knockOffCars;
-    if (typeof saved.slowMo === "boolean") settings.slowMo = saved.slowMo;    if (typeof saved.shadows === "boolean") settings.shadows = saved.shadows;
+    if (typeof saved.slowMo === "boolean") settings.slowMo = saved.slowMo;
+    if (typeof saved.blurClearPlatform === "boolean") settings.blurClearPlatform = saved.blurClearPlatform;
+    if (saved.blurThemeSaves && typeof saved.blurThemeSaves === "object") settings.blurThemeSaves = saved.blurThemeSaves;
+    settings.blurOutlineColor = Math.round(settings.blurOutlineColor);    if (typeof saved.shadows === "boolean") settings.shadows = saved.shadows;
     for (const key of Object.keys(CHOICES) as ChoiceKey[]) {
       const v = saved[key];
       if (typeof v === "string" && (CHOICES[key] as readonly string[]).includes(v)) {
@@ -245,5 +331,38 @@ export function loadSettings() {
 
 export function resetSettings() {
   Object.assign(settings, DEFAULT_SETTINGS);
+  settings.blurThemeSaves = {}; // a fresh object, never the shared default
+  saveSettings();
+}
+
+// ---- Per-theme settings (Blur mode) ----
+// These belong to the theme: the Blur platform (shape, size, bowl, drop-in, respawn, bot cruise) and its
+// look (clear/glass, outline, haze, guides). Switching themes stores them for the old theme and brings back
+// the new theme's own (or the defaults, the first time). Everything else is shared by all themes.
+export const THEME_KEYS = [
+  "blurShape", "blurSize", "blurBowlTrack", "blurBowlDepth", "blurBowlFloor",
+  "blurSpawnRadius", "blurRespawnDelay", "blurBotSpeed",
+  "blurClearPlatform", "blurOutlineColor", "blurOutlineBrightness", "blurOutlineWidth", "blurOutlineGlow",
+  "blurOutlineGlowStrength", "blurOutlinePulse", "blurSurfaceHaze", "blurBowlGuides",
+] as const satisfies readonly (keyof GameSettings)[];
+
+// Other code with per-theme values (the visual panel's glass look) listens here
+const themeListeners: ((from: string, to: string) => void)[] = [];
+export function onThemeSwitch(fn: (from: string, to: string) => void) {
+  themeListeners.push(fn);
+}
+
+export function switchTheme(next: GameSettings["theme"]) {
+  const from = settings.theme;
+  if (from === next) return;
+  const own: Record<string, unknown> = {};
+  const s = settings as unknown as Record<string, unknown>;
+  for (const k of THEME_KEYS) own[k] = s[k];
+  settings.blurThemeSaves = { ...settings.blurThemeSaves, [from]: own as Partial<GameSettings> };
+  const back = settings.blurThemeSaves[next] ?? {};
+  const d = DEFAULT_SETTINGS as unknown as Record<string, unknown>;
+  for (const k of THEME_KEYS) s[k] = k in back ? (back as Record<string, unknown>)[k] : d[k];
+  settings.theme = next;
+  for (const fn of themeListeners) fn(from, next);
   saveSettings();
 }

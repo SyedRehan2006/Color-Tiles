@@ -2,17 +2,22 @@ import { TILE_COLORS } from "../game/tileGrid";
 
 // The look of the world: two themes (candy, cyberpunk), each in day and night. Pure data, no Three.js
 // objects, so it is easy to tune. src/render/skyWorld.ts and applyVisuals() in main.ts read it.
-export type ThemeId = "candy" | "cyberpunk" | "cyberpunk2" | "cyberpunk3" | "cyberpunk4" | "cyberpunk5" | "cyberpunk6";
+export type ThemeId = "candy" | "cyberpunk" | "cyberpunk2" | "cyberpunk3" | "cyberpunk4" | "cyberpunk5" | "cyberpunk6" | "newblur";
+
+// Blur mode only: "new blur" works exactly like cyberpunk 6 (same scenery, effects, cars, camera feel) but keeps
+// its own copy of every value. It starts as a copy of the Color Tiles cyberpunk 6 look (see visualPanel.ts).
+export const isNewBlurTheme = (t: ThemeId) => t === "newblur";
+const C6 = (t: ThemeId) => t === "cyberpunk6" || t === "newblur";
 
 // Cyberpunk 2 and 3 share the neon tiles (same shader, same settings, same palette)
 export const isNeonTheme = (t: ThemeId) =>
-  t === "cyberpunk2" || t === "cyberpunk3" || t === "cyberpunk4" || t === "cyberpunk5" || t === "cyberpunk6"; // unlit tiles + bloom
+  t === "cyberpunk2" || t === "cyberpunk3" || t === "cyberpunk4" || t === "cyberpunk5" || C6(t); // unlit tiles + bloom
 // Cyberpunk 3-6 share the synthwave scenery (synthWorld.ts); cyberpunk 4 has its own wireframe tiles
-export const isSynthTheme = (t: ThemeId) => t === "cyberpunk3" || t === "cyberpunk4" || t === "cyberpunk5" || t === "cyberpunk6";
+export const isSynthTheme = (t: ThemeId) => t === "cyberpunk3" || t === "cyberpunk4" || t === "cyberpunk5" || C6(t);
 // Cyberpunk 5 and 6 share everything: glass tiles, reflections, color grade, tire effects, palette
-export const isGlassTheme = (t: ThemeId) => t === "cyberpunk5" || t === "cyberpunk6";
+export const isGlassTheme = (t: ThemeId) => t === "cyberpunk5" || C6(t);
 // Only cyberpunk 6 has the speed effects (radial blur, speed lines, camera feel)
-export const isSpeedTheme = (t: ThemeId) => t === "cyberpunk6";
+export const isSpeedTheme = (t: ThemeId) => C6(t);
 export type TimeOfDay = "day" | "night";
 
 export interface Look {
@@ -90,6 +95,7 @@ export const LOOKS: Record<ThemeId, Record<TimeOfDay, Look>> = {
     day: C2_NIGHT,
     night: C2_NIGHT,
   },
+  newblur: { day: C2_NIGHT, night: C2_NIGHT }, // like cyberpunk 6
 };
 
 // Tile colors, in the same order as TILE_COLORS (red, blue, green, yellow, purple, orange, pink, cyan)
@@ -104,8 +110,10 @@ export const PALETTES: Record<ThemeId, number[]> = {
   cyberpunk4: [...NEON_PALETTE], // its own copy
   cyberpunk5: [...NEON_PALETTE], // its own copy
   cyberpunk6: [], // replaced below: the same array as cyberpunk 5
+  newblur: [], // replaced below: the same array as cyberpunk 5 (like cyberpunk 6)
 };
 PALETTES.cyberpunk6 = PALETTES.cyberpunk5;
+PALETTES.newblur = PALETTES.cyberpunk5;
 
 let palette = CLASSIC;
 
@@ -135,4 +143,5 @@ export const TILE_STYLES: Record<ThemeId, TileStyle> = {
   cyberpunk4: { border: 0.028, borderShade: 0.15, radius: 0.015, roughness: 0.35, metalness: 0.3 }, // unused
   cyberpunk5: { border: 0.028, borderShade: 0.15, radius: 0.015, roughness: 0.35, metalness: 0.3 }, // unused
   cyberpunk6: { border: 0.028, borderShade: 0.15, radius: 0.015, roughness: 0.35, metalness: 0.3 }, // unused
+  newblur: { border: 0.028, borderShade: 0.15, radius: 0.015, roughness: 0.35, metalness: 0.3 }, // unused (Blur has no tiles)
 };

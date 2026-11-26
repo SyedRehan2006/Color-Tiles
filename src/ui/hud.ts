@@ -116,6 +116,13 @@ export class Hud {
     this.spectateTime.style.display = respawnIn === null ? "none" : "";
   }
 
+  // Blur mode: no rounds, colors, timer or lives yet, so only the messages and the spectate pill stay
+  setFreeMode() {
+    for (const sel of [".hud-top", ".hud-round", ".hud-lives", ".hud-alive"]) {
+      (document.querySelector(sel) as HTMLElement).style.display = "none";
+    }
+  }
+
   // Hearts: filled for lives left, faded for lives lost
   setLives(lives: number, max: number) {
     let html = "";

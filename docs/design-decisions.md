@@ -8,6 +8,8 @@ An online multiplayer party game played in cars. Cars drop onto a floor of color
 
 Friends can play together in the same match. More modes can come later, as long as they stay car-focused.
 
+**Game modes (decided 2026-11-21):** the main menu has a mode selector. **Color Tiles** is the game above. **Blur** (working name) is a power-up car combat mode inspired by arcade racers like Blur, built step by step. Step 1: the same cars, driving, mechanics and effects on one huge transparent glass platform between the mountains, with no tiles or rounds. Step 2 (decided 2026-11-21): power-up combat in the style of Blur, with our own names and look: a timed match won on points, health and wrecks plus edge falls, E fire / R fire back / Q next slot. Details: `docs/mechanics/06_blur_mode.md` and `docs/mechanics/07_blur_combat.md`.
+
 ## Platform and tech
 
 - **Target platform:** Poki comes first. Other web game platforms come later.

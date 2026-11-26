@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { tirefx } from "./fxParams";
+import { groundAt } from "../game/ground";
 
 // Tire effects for cyberpunk 5: skid marks (glowing light trails in the car's color, or dark rubber),
 // smoke puffs from the rear wheels, sparks on hard slides, and a puff when landing from a jump.
@@ -283,8 +284,10 @@ export class TireFx {
   private addSegment(a: THREE.Vector2, bx: number, bz: number, strength: number, color: THREE.Color, width: number) {
     const k = this.segIdx;
     this.segIdx = (this.segIdx + 1) % MARK_SEGMENTS;
-    this.aP0.array.set([a.x, MARK_Y, a.y], k * 3);
-    this.aP1.array.set([bx, MARK_Y, bz], k * 3);
+    // On the floor (curved in the Blur bowl, so a little higher there to stay above the slope)
+    const lift = MARK_Y + (groundAt(bx, bz) > 0 ? 0.05 : 0);
+    this.aP0.array.set([a.x, groundAt(a.x, a.y) + lift, a.y], k * 3);
+    this.aP1.array.set([bx, groundAt(bx, bz) + lift, bz], k * 3);
     this.aData.array.set([this.time, strength, width, 0], k * 4);
     this.aColor.array.set([color.r, color.g, color.b], k * 3);
   }
@@ -336,7 +339,13 @@ export class TireFx {
       const baseZ = car.mesh.position.z + co * wheelBack;
       const near = car.isPlayer || Math.hypot(car.mesh.position.x - focus.x, car.mesh.position.z - focus.z) < 30;
 
-      const skidding = c.grounded && car.y < 0.6 && (c.drifting || c.slip > 2.5 || c.hardBraking);
+      const cx = car.mesh.position.x;
+      const cz = car.mesh.position.z;
+      // On a slope (the Blur bowl's wall) gravity slides the car sideways all the time, so there only a
+      // drift leaves marks. Flat ground (and the bowl's flat bottom and track): drift, hard brake or a slide.
+      const onSlope = Math.abs(groundAt(cx + 0.5, cz) - groundAt(cx - 0.5, cz)) + Math.abs(groundAt(cx, cz + 0.5) - groundAt(cx, cz - 0.5)) > 0.02;
+      const cause = onSlope ? c.drifting : c.drifting || c.slip > 2.5 || c.hardBraking;
+      const skidding = c.grounded && car.y - groundAt(cx, cz) < 0.25 * sc + 0.35 && cause;
       const strength = skidding ? Math.min(1, Math.max(c.slip / 7, c.drifting ? 0.9 : 0, c.hardBraking ? 0.7 : 0, 0.25)) : 0;
       this.tmpColor.setHex(car.carColor);
       this.smokeColor.copy(this.tmpColor).lerp(this.purple, p.smokeColorMix);
@@ -361,7 +370,7 @@ export class TireFx {
             while (st.smokeAcc[w] >= 1) {
               st.smokeAcc[w] -= 1;
               this.smoke.spawn(
-                x, 0.1, z,
+                x, groundAt(x, z) + 0.1, z,
                 vel.x * 0.25 + (Math.random() - 0.5) * 0.6, 0.5 + Math.random() * 0.5, vel.z * 0.25 + (Math.random() - 0.5) * 0.6,
                 this.time, p.smokeLife * (0.7 + Math.random() * 0.6), p.smokeSize * sc * (0.7 + Math.random() * 0.6), this.smokeColor,
               );
@@ -372,7 +381,7 @@ export class TireFx {
             while (st.sparkAcc[w] >= 1) {
               st.sparkAcc[w] -= 1;
               this.sparks.spawn(
-                x, 0.08, z,
+                x, groundAt(x, z) + 0.08, z,
                 vel.x * 0.4 + (Math.random() - 0.5) * 3, 2 + Math.random() * 3, vel.z * 0.4 + (Math.random() - 0.5) * 3,
                 this.time, 0.3 + Math.random() * 0.25, 0.16 * sc, this.tmpColor,
               );
@@ -387,7 +396,7 @@ export class TireFx {
           for (let k = 0; k < 6; k++) {
             const a = Math.random() * Math.PI * 2;
             this.smoke.spawn(
-              x, 0.1, z, Math.cos(a) * 1.8, 0.3 + Math.random() * 0.5, Math.sin(a) * 1.8,
+              x, groundAt(x, z) + 0.1, z, Math.cos(a) * 1.8, 0.3 + Math.random() * 0.5, Math.sin(a) * 1.8,
               this.time, p.smokeLife * 0.8, p.smokeSize * sc * 0.8, this.smokeColor,
             );
           }

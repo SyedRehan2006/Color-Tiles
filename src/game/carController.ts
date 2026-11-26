@@ -8,7 +8,7 @@ const FIXED_STEP = 1 / 60; // the physics tick (same as FIXED_DT in main.ts)
 // Starting values from docs/mechanics/01_driving.md. All are placeholders to tune by feel.
 // The world's gravity must be 36 m/s^2 for the jump numbers below to make sense.
 export const CAR_PARAMS = {
-  maxForward: 40, // m/s
+  maxForward: 60, // m/s
   maxReverse: 10, // m/s
   accel: 40, // m/s^2
   brake: 40, // m/s^2 (W while rolling backward)
@@ -95,27 +95,44 @@ export class CarController {
     const yaw = 2 * Math.atan2(q.y, q.w);
     const s = this.grid.footprintSample(pos.x, pos.z, yaw, this.p.halfWidth, this.p.halfLength, this.sample);
     const solid = s.coverage >= settings.edgeSupport;
-    // Below about half a meter the car has dropped past the tile edge and can't climb back onto it
-    if (solid && pos.y <= this.p.rideHeight && pos.y > -0.5 && v.y <= 0) {
-      // Landed (or resting): put the car exactly on the floor and stop its fall
-      this.body.setTranslation({ x: pos.x, y: this.p.rideHeight, z: pos.z }, true);
+    // The floor under the car: flat (y = 0) on the tile platform, curved in the Blur bowl
+    const h = this.grid.heightAt(pos.x, pos.z);
+    const g = this.grid.gradAt(pos.x, pos.z, this.grad);
+    const inv = 1 / Math.hypot(g.gx, 1, g.gz);
+    const nx = -g.gx * inv;
+    const ny = inv;
+    const nz = -g.gz * inv;
+    const floorY = h + this.p.rideHeight;
+    const vn = v.x * nx + v.y * ny + v.z * nz; // speed away from the surface (negative = into it)
+    // Bowl only: a car that was on the floor stays on it over gentle crests instead of hopping off
+    // (a real jump moves away from the surface much faster than this, so it still takes off)
+    const curved = this.grid.bowl !== null;
+    const stick = curved && this.grounded && pos.y - floorY < 0.35 && vn < 1.5;
+    // Below about half a meter the car has dropped past the edge and can't climb back onto it
+    if (solid && (pos.y <= floorY || stick) && pos.y > h - 0.5 && (vn <= 0 || stick)) {
+      // Landed (or resting): put the car exactly on the floor and take away the speed into the surface,
+      // so on a slope it keeps rolling along it (gravity pulls it down the bowl's wall)
+      this.body.setTranslation({ x: pos.x, y: floorY, z: pos.z }, true);
+      let vx = v.x - nx * vn;
+      let vy = v.y - ny * vn;
+      let vz = v.z - nz * vn;
+      if (!curved) vy = 0; // flat: exactly as before
       // Edge pull: a car with part of itself over the void slides toward it, harder the more is out.
       // This is what makes hanging at the edge costly. 0 = no pull (the car just sits there).
-      let vx = v.x;
-      let vz = v.z;
       if (settings.edgePull > 0 && s.coverage < 1) {
         const pull = settings.edgePull * (1 - s.coverage) * FIXED_STEP;
         vx += s.voidX * pull;
         vz += s.voidZ * pull;
       }
-      this.body.setLinvel({ x: vx, y: 0, z: vz }, true);
+      this.body.setLinvel({ x: vx, y: vy, z: vz }, true);
       this.grounded = true;
       return null;
     }
     this.grounded = false;
-    // Lost its footing while at floor height (or lower, still within reach of the tile): tumble
-    return !solid && pos.y <= this.p.rideHeight + 0.05 && pos.y > -0.5 ? s : null;
+    // Lost its footing while at floor height (or lower, still within reach of the edge): tumble
+    return !solid && pos.y <= floorY + 0.05 && pos.y > h - 0.5 ? s : null;
   }
+  private grad = { gx: 0, gz: 0 };
 
   update(input: DriveInput, dt: number) {
     const p = this.p;
@@ -162,6 +179,8 @@ export class CarController {
       if (input.throttle === 0) vF = Math.sign(vF) * Math.max(0, Math.abs(vF) - settings.coastBrake * dt);
     }
     if (this.drifting) vF *= Math.exp(-p.dragHandbrake * dt);
+    // Above top speed (a boost in Blur mode): ease back down instead of holding the extra speed forever
+    if (vF > p.maxForward && this.grounded) vF -= (vF - p.maxForward) * 1.6 * dt;
     if (input.throttle >= 0) this.reverseHold = 0; // S released: the next reverse waits again
 
     this.slip = Math.abs(vL);
@@ -194,7 +213,15 @@ export class CarController {
     }
 
     // Put it back together
-    this.body.setLinvel({ x: fx * vF + rx * vL, y: vy, z: fz * vF + rz * vL }, true);
+    const vx = fx * vF + rx * vL;
+    const vz = fz * vF + rz * vL;
+    // Bowl: on the floor (and not jumping) the velocity runs exactly along the surface. Without this, upward
+    // speed left over from a wall would turn into extra forward speed at the top.
+    if (this.grounded && this.grid.bowl && vy !== p.jumpVelocity) {
+      const g = this.grid.gradAt(this.body.translation().x, this.body.translation().z, this.grad);
+      vy = g.gx * vx + g.gz * vz;
+    }
+    this.body.setLinvel({ x: vx, y: vy, z: vz }, true);
     this.body.setAngvel({ x: 0, y: yawRate, z: 0 }, true);
   }
 

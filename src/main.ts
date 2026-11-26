@@ -12,7 +12,7 @@ import { createTilePlatform } from "./render/tilePlatform";
 import { RoundController } from "./game/round";
 import { SkyWorld } from "./render/skyWorld";
 import { CAR_SHAPES } from "./render/carModels";
-import { LOOKS, isGlassTheme, isNeonTheme, isSpeedTheme, isSynthTheme, setPalette, tileHex } from "./render/theme";
+import { LOOKS, isNewBlurTheme, isGlassTheme, isNeonTheme, isSpeedTheme, isSynthTheme, setPalette, tileHex } from "./render/theme";
 import { wire, wire5 } from "./render/wireParams";
 import { grade, reflection, speedfx, tirefx } from "./render/fxParams";
 import { SpeedFx } from "./render/speedFx";
@@ -34,6 +34,15 @@ import { sfx } from "./audio/sfx";
 import { music } from "./audio/music";
 import { CarAudio } from "./audio/carAudio";
 import { installButtonClicks, mountMuteButton } from "./audio/audioUi";
+import { BLUR_TILE, blurCells, modeFromUrl } from "./game/mode";
+import { groundAt, setGround } from "./game/ground";
+import { createGlassArena } from "./render/glassArena";
+import { Combat, type CombatEvent } from "./game/combat";
+import { CombatFx } from "./render/combatFx";
+import { BlurHud } from "./ui/blurHud";
+
+// Which mode the menu opened (game.html?mode=blur). Blur: one big glass platform, no tiles or rounds.
+const BLUR = modeFromUrl() === "blur";
 
 // Rapier is WebAssembly: it must finish loading before we use it
 await RAPIER.init();
@@ -84,8 +93,11 @@ const hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 0.6);
 scene.add(sun, sun.target, hemi);
 
 // Make the shadow camera cover the whole platform (call after the grid size changes)
+// Blur mode: the platform is far too big for one shadow map, so the shadow area follows the car instead
+const BLUR_SHADOW_HALF = 45; // m
+const SUN_DIR = new THREE.Vector3(0.45, 1, 0.35).normalize();
 function fitShadow() {
-  const half = Math.min(150, tileGrid.size * tileGrid.tileSize * 0.5 * 1.15);
+  const half = BLUR ? BLUR_SHADOW_HALF : Math.min(150, tileGrid.size * tileGrid.tileSize * 0.5 * 1.15);
   const cam = sun.shadow.camera;
   cam.left = -half;
   cam.right = half;
@@ -94,7 +106,17 @@ function fitShadow() {
   cam.near = 1;
   cam.far = half * 5;
   cam.updateProjectionMatrix();
-  sun.position.set(0.45, 1, 0.35).normalize().multiplyScalar(half * 2);
+  sun.position.copy(SUN_DIR).multiplyScalar(half * 2);
+}
+
+// Blur mode, every frame: move the shadow area to the watched car. Snapped to whole shadow-map texels,
+// or the shadow edges would shimmer while driving.
+function followShadow(x: number, z: number) {
+  const texel = (2 * BLUR_SHADOW_HALF) / sun.shadow.mapSize.x;
+  const sx = Math.round(x / texel) * texel;
+  const sz = Math.round(z / texel) * texel;
+  sun.target.position.set(sx, 0, sz);
+  sun.position.copy(SUN_DIR).multiplyScalar(BLUR_SHADOW_HALF * 2).add(sun.target.position);
 }
 
 // Physics world
@@ -107,16 +129,32 @@ if (import.meta.env.DEV) {
   const t = new URLSearchParams(location.search).get("theme");
   if (t) settings.theme = t as typeof settings.theme;
 }
+// Blur mode sits between the synthwave mountains, which only the cyberpunk 3-6 themes have
+if (BLUR && !isSynthTheme(settings.theme)) settings.theme = "cyberpunk6";
+if (!BLUR && isNewBlurTheme(settings.theme)) settings.theme = "cyberpunk6"; // new blur is a Blur-only theme
 
 // The tile platform, centered on the origin, top surface at y = 0 (defaults: 10 x 10 tiles of 6 m).
 // It is visuals + data only. The floor is a rule (see CarController), not a physics collider.
-const tileGrid = new TileGrid(settings.gridSize, settings.tileSize, settings.colorCount);
+// Blur mode: the same grid rule, but one big grid of always-solid cells (size from the settings panel).
+const tileGrid = BLUR
+  ? new TileGrid(blurCells(settings.blurSize), BLUR_TILE, 2)
+  : new TileGrid(settings.gridSize, settings.tileSize, settings.colorCount);
+// Blur: square or bowl, from the settings panel. The ground module tells the effects how high the floor is.
+function configureBlurShape() {
+  tileGrid.bowl =
+    settings.blurShape === "bowl"
+      ? { radius: settings.blurSize / 2, track: settings.blurBowlTrack, depth: settings.blurBowlDepth, floor: settings.blurBowlFloor }
+      : null;
+}
+if (BLUR) configureBlurShape();
+setGround(tileGrid);
 const tumbleFloor = new TumbleFloor(world, tileGrid); // tile colliders, only for cars tumbling off an edge
-const platform = createTilePlatform(scene, tileGrid);
+const platform = BLUR ? createGlassArena(scene, tileGrid) : createTilePlatform(scene, tileGrid);
 
 // Rounds: pick a color, lay out the tiles, count down. The HUD shows the called color and time.
 const hud = new Hud();
 hud.setTimerVisible(settings.showTimer);
+if (BLUR) hud.setFreeMode();
 // Sound: starts on the first key press or click (browsers do not allow it earlier)
 audio.install();
 installButtonClicks(() => sfx.click());
@@ -128,7 +166,7 @@ if (!POKI) {
   // Gear button, bottom right: the second function runs when the platform settings change
   new SettingsPanel((show) => hud.setTimerVisible(show), () => applyPlatformSettings(), () => applyVisuals());
   // Sliders button, bottom right: tuning of the difficulty director (shrinking, target tiles, timer, sudden death)
-  new GameplayPanel();
+  if (!BLUR) new GameplayPanel(); // all of it tunes the tile rounds
 }
 // Palette button, bottom right: live tuning of the cyberpunk 2 look (tiles, glow, sky)
 const visualPanel = POKI ? null : new VisualPanel(() => applyLook());
@@ -214,16 +252,38 @@ let quietDrops = false; // the start-of-match drops make no sound (the start jin
 let matchClock = 0; // s of game time since the match started (for the tie-break)
 let suddenShown = false; // the "sudden death" banner was shown this match
 
+// Blur mode: power-up combat (docs/mechanics/07_blur_combat.md). Names follow the car colors above.
+const CAR_NAMES = ["YOU", "BLUE", "GREEN", "YELLOW", "PURPLE", "ORANGE", "PINK", "TEAL", "SLATE", "LIME", "SKY", "ROSE", "VIOLET", "AMBER", "EMERALD", "WHITE"];
+const combat = new Combat();
+// Cyberpunk 7 is a plain drive on the platform: no power-ups, health, bots, timer, points or leaderboard.
+// The other Blur themes keep the combat. Read live: a theme switch rebuilds the cars and restarts.
+const combatOn = () => BLUR && !isNewBlurTheme(settings.theme);
+let fighting = false; // combat is running this match (set in restartMatch)
+const combatFx = BLUR ? new CombatFx(scene) : null;
+const blurHud = BLUR ? new BlurHud() : null;
+let blurTimeLeft = 0; // s left in the Blur match
+let blurWhole = -1; // last whole second shown (for the countdown ticks and the music)
+// Dev only: lets a test script read the match from the browser console (window.__blur)
+if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__blur = { combat, time: () => blurTimeLeft, setTime: (t: number) => (blurTimeLeft = t) };
+
 function buildRacers() {
   for (const r of racers) r.dispose();
   racers = [];
   player = new Racer(world, scene, tileGrid, CAR_COLORS[0], null, MAX_LIVES);
   racers.push(player);
-  for (let i = 0; i < settings.botCount; i++) {
-    racers.push(new Racer(world, scene, tileGrid, CAR_COLORS[(i + 1) % CAR_COLORS.length], new BotBrain((i + 0.5) / settings.botCount), MAX_LIVES));
+  const bots = BLUR && !combatOn() ? 0 : settings.botCount; // cyberpunk 7: just you
+  for (let i = 0; i < bots; i++) {
+    racers.push(new Racer(world, scene, tileGrid, CAR_COLORS[(i + 1) % CAR_COLORS.length], new BotBrain((i + 0.5) / bots), MAX_LIVES));
   }
   followed = player;
   applyRacerLooks();
+  if (BLUR) {
+    combat.setup(
+      racers,
+      racers.map((_, i) => CAR_NAMES[i % CAR_NAMES.length]),
+      racers.map((_, i) => CAR_COLORS[i % CAR_COLORS.length]),
+    );
+  }
 }
 
 // Give every car its shape and theme style (the player is always the first car)
@@ -277,6 +337,10 @@ function applyVisuals() {
 // The music builds up as the match tightens: more pressure from the director and fewer cars left = busier
 function updateMusicIntensity() {
   if (matchOver) return;
+  if (BLUR) {
+    music.setIntensity(fighting ? 0.3 + 0.6 * (1 - blurTimeLeft / settings.blurMatchTime) : 0.3); // builds toward the end
+    return;
+  }
   const pressure = Math.min(1, rounds.director.level / 8);
   const thin = racers.length > 1 ? 1 - (aliveCount() - 1) / (racers.length - 1) : 0;
   music.setIntensity(0.25 + 0.4 * pressure + 0.35 * thin);
@@ -285,6 +349,7 @@ function updateMusicIntensity() {
 // Drop a car from the sky onto a tile: never on the outer ring, as far as possible from the cars
 // standing on the platform and from the cars already dropped in this batch (`used`).
 function dropAt(r: Racer, used: number[] = []) {
+  if (BLUR) return dropInMiddle(r);
   const occupied = used.slice();
   for (const o of racers) {
     if (o === r || o.fallen || o.eliminated) continue;
@@ -300,6 +365,117 @@ function dropAt(r: Racer, used: number[] = []) {
     chaseCamera.snap();
     if (!quietDrops) sfx.respawn();
   }
+}
+
+// Blur mode: drop a car somewhere near the middle of the glass, as far as possible from the other cars
+// (best of a few random points, like pickSpawnTile). Cars that already fell are ignored.
+function dropInMiddle(r: Racer) {
+  let bestX = 0;
+  let bestZ = 0;
+  let bestDist = -1;
+  for (let t = 0; t < 16; t++) {
+    const a = Math.random() * Math.PI * 2;
+    const d = Math.sqrt(Math.random()) * Math.min(settings.blurSpawnRadius, tileGrid.size * tileGrid.tileSize * 0.45);
+    const x = Math.cos(a) * d;
+    const z = Math.sin(a) * d;
+    let nearest = Infinity;
+    for (const o of racers) {
+      if (o === r || o.fallen || o.eliminated) continue;
+      nearest = Math.min(nearest, Math.hypot(o.x - x, o.z - z));
+    }
+    if (nearest > bestDist) {
+      bestDist = nearest;
+      bestX = x;
+      bestZ = z;
+    }
+  }
+  r.respawnAt(bestX, bestZ, r === player ? (scenery.sunAngle * Math.PI) / 180 : undefined);
+  if (fighting) combat.onRespawn(combat.fighterOf(r)); // full health again
+  if (r === followed) {
+    chaseCamera.snap();
+    if (!quietDrops) sfx.respawn();
+  }
+}
+
+// Blur mode: falling off the edge costs nothing yet, the car just drops back in after a moment
+function blurFall(r: Racer) {
+  if (fighting) combat.onFall(combat.fighterOf(r)); // a knock-off for whoever hit it last, or a penalty
+  r.markFallen();
+  r.respawnDelay = settings.blurRespawnDelay;
+}
+
+// Blur mode: how loud and where a sound at (x, z) is, heard from the car you watch
+function heardAt(x: number, z: number) {
+  const p = followed.mesh.position;
+  const d = Math.hypot(x - p.x, z - p.z);
+  return { vol: Math.max(0, 1 - d / 90), pan: Math.max(-1, Math.min(1, (x - p.x) / 40)) };
+}
+
+// Blur mode: one combat event becomes effects, a sound, a camera kick and the points feed
+function onCombatEvent(e: CombatEvent) {
+  combatFx!.onEvent(e);
+  const me = combat.fighters[0];
+  switch (e.type) {
+    case "pickup":
+      if (e.who === me) sfx.pickup();
+      break;
+    case "fire": {
+      const h = e.who === me ? { vol: 1, pan: 0 } : heardAt(e.who.racer.x, e.who.racer.z);
+      if (h.vol > 0.05) sfx.power(e.kind, h.vol, h.pan);
+      break;
+    }
+    case "hit": {
+      const h = heardAt(e.x, e.z);
+      sfx.hit(e.damage >= 20, e.who === me ? 1 : h.vol, e.who === me ? 0 : h.pan);
+      if (e.who === me) {
+        chaseCamera.kick(e.damage >= 20 ? 0.35 : 0.12);
+        blurHud!.feed(`-${e.damage} ${e.by.name}`, false);
+      }
+      break;
+    }
+    case "blocked": {
+      const h = heardAt(e.x, e.z);
+      sfx.blocked(h.vol, h.pan);
+      if (e.who === me) blurHud!.feed("BLOCKED", true);
+      break;
+    }
+    case "boom": {
+      const h = heardAt(e.x, e.z);
+      if (h.vol > 0.05) sfx.boom(h.vol, h.pan);
+      break;
+    }
+    case "wreck": {
+      const h = heardAt(e.x, e.z);
+      sfx.wreck(e.who === me ? 1 : Math.max(0.15, h.vol), e.who === me ? 0 : h.pan);
+      if (e.who === me) {
+        chaseCamera.kick(0.7);
+        blurHud!.feed(`WRECKED BY ${e.by.name}`, false);
+      }
+      break;
+    }
+    case "storm":
+      if (e.target === me) blurHud!.warning("STORM INCOMING");
+      break;
+    case "points":
+      if (e.who === me) {
+        blurHud!.feed(`${e.points > 0 ? "+" : ""}${e.points} ${e.text}`, e.points > 0);
+        if (e.points >= 100) sfx.score();
+      }
+      break;
+  }
+}
+
+// Blur mode: the timer ran out. Most points wins; the results table shows everyone.
+function endBlurMatch() {
+  matchOver = true;
+  combat.active = false;
+  overlayUp = true;
+  const ranking = combat.ranking();
+  const me = combat.fighters[0];
+  if (ranking[0] === me) sfx.win();
+  else sfx.lose();
+  music.setIntensity(0.1);
+  blurHud!.showResults(ranking, me, restartMatch);
 }
 
 // Cars that ran out of lives since the last check (handled once per tick)
@@ -413,6 +589,17 @@ function endMatch(fellNow: Racer[], aliveNow: number) {
 // Start the match over: full lives, all tiles back and reshuffled, every car dropped onto a tile
 function restartMatch() {
   matchOver = false;
+  if (BLUR) {
+    fighting = combatOn();
+    combat.active = fighting;
+    if (fighting) combat.reset(tileGrid);
+    combatFx!.clear();
+    combatFx!.setVisible(fighting);
+    blurHud!.hideResults();
+    blurHud!.setVisible(fighting);
+    blurTimeLeft = settings.blurMatchTime;
+    blurWhole = -1;
+  }
   overlayUp = false;
   hud.hideGameOver();
   tumbleFloor.clear();
@@ -437,12 +624,16 @@ function restartMatch() {
   overtimeShown = false;
   lastTargets = 0;
   justOut.length = 0;
-  rounds.start();
+  if (!BLUR) rounds.start(); // Blur mode has no rounds (yet)
 }
 
 // The settings panel changed the platform or the number of bots: rebuild and start over
 function applyPlatformSettings() {
-  tileGrid.configure(settings.gridSize, settings.tileSize, settings.colorCount);
+  if (BLUR) {
+    tileGrid.configure(blurCells(settings.blurSize), BLUR_TILE, 2);
+    configureBlurShape();
+  }
+  else tileGrid.configure(settings.gridSize, settings.tileSize, settings.colorCount);
   buildRacers();
   restartMatch(); // also rebuilds the platform visuals
   fitShadow();
@@ -501,6 +692,7 @@ window.addEventListener("resize", () => {
 // Input + debug readout (temporary)
 const keyboard = new KeyboardInput();
 const touch = new TouchInput();
+touch.combat = fighting; // FIRE / BACK / NEXT buttons
 // Keyboard and touch both drive the same car; if both are used the larger push wins
 const input = {
   read(): DriveInput {
@@ -586,6 +778,18 @@ function animate() {
     // Everyone drives: you from the keyboard, bots from their brain (same inputs, same controller)
     lastDrive = input.read();
     if (lastDrive.jumpPressed) jumpCount++;
+    if (fighting) {
+      touch.combat = true;
+      const k = keyboard.readCombat();
+      const t = touch.readCombat();
+      const me = combat.fighters[0];
+      if (!matchOver && gameState === "playing") {
+        if (k.cycle || t.cycle) combat.cycle(me);
+        if (k.fire || t.fire) combat.fire(me, false);
+        if (k.fireBack || t.fireBack) combat.fire(me, true);
+        for (const f of combat.fighters) if (f.racer.brain) combat.botThink(f, FIXED_DT, settings.botSkill);
+      }
+    } else touch.combat = false;
     botCars.length = 0;
     for (const r of racers) if (!r.fallen) botCars.push({ x: r.x, z: r.z });
     const botView = {
@@ -596,13 +800,16 @@ function animate() {
       skill: settings.botSkill,
       mix: settings.botMix,
       cars: botCars,
+      free: BLUR,
+      cruiseSpeed: settings.blurBotSpeed,
     };
     for (const r of racers) {
       if (r.fallen) continue;
       if (r.tumbling) continue; // a tumbling car is a free rigid body: no steering, no grip, just physics
-      const drive = r.brain
+      let drive = r.brain
         ? r.brain.drive({ x: r.x, z: r.z, yaw: r.yaw, forwardSpeed: r.controller.forwardSpeed }, botView, FIXED_DT)
         : lastDrive;
+      if (fighting) drive = combat.driveOverride(combat.fighterOf(r), drive); // stunned cars lose control
       r.controller.update(drive, FIXED_DT);
     }
     for (const r of racers) r.tumbleTick(FIXED_DT);
@@ -646,7 +853,14 @@ function animate() {
         sfx.bump(speed, heard.vol, heard.pan);
       });
     }
-    if (!matchOver) rounds.update(FIXED_DT); // may drop cars back in when a roam starts
+    if (!matchOver && !BLUR) rounds.update(FIXED_DT); // may drop cars back in when a roam starts
+    if (fighting) {
+      combat.update(FIXED_DT); // shots, traps, storms, pickups, wrecks
+      if (!matchOver) {
+        blurTimeLeft -= FIXED_DT;
+        if (blurTimeLeft <= 0) endBlurMatch();
+      }
+    }
 
     // Cars that fell off the platform (or onto a vanished tile). r.fallen makes this happen once
     // per fall, so a fall can never cost two lives.
@@ -654,7 +868,10 @@ function animate() {
     for (const r of racers) {
       // Remember when a car passed the point of no return: the tie-break compares these times
       if (!r.fallen && r.doomedAt < 0 && r.y < DOOMED_DEPTH) r.doomedAt = matchClock;
-      if (!r.fallen && r.y < FALL_DEPTH && !matchOver) loseLife(r);
+      if (!r.fallen && r.y < FALL_DEPTH && !matchOver) {
+        if (BLUR) blurFall(r);
+        else loseLife(r);
+      }
       if (r.fallen && !r.eliminated && r.respawnDelay > 0) {
         r.respawnDelay -= FIXED_DT;
         if (r.respawnDelay <= 0 && !matchOver) dropAt(r);
@@ -675,7 +892,7 @@ function animate() {
     if (alive !== lastAlive) {
       lastAlive = alive;
       hud.setAlive(alive, racers.length);
-      if (!suddenShown && racers.length > settings.suddenDeathAt && alive <= settings.suddenDeathAt && !matchOver) {
+      if (!BLUR && !suddenShown && racers.length > settings.suddenDeathAt && alive <= settings.suddenDeathAt && !matchOver) {
         suddenShown = true;
         hud.notify("SUDDEN DEATH - NO MORE RESPAWNS");
         sfx.alarm();
@@ -691,9 +908,24 @@ function animate() {
   const alpha = accumulator / FIXED_DT;
   for (const r of racers) {
     r.updateLean(frameDt);
-    r.render(alpha);
+    r.render(alpha, frameDt);
   }
   tireFx.update(frameDt, racers, followed.mesh.position);
+  if (fighting) {
+    for (const e of combat.events) onCombatEvent(e);
+    combat.events.length = 0;
+    combatFx!.update(frameDt * timeScale, combat, camera.position);
+    blurHud!.update(blurTimeLeft, combat.fighters[0], combat.ranking());
+    const whole = Math.ceil(blurTimeLeft);
+    if (whole !== blurWhole && !matchOver) {
+      blurWhole = whole;
+      updateMusicIntensity();
+      if (gameState === "playing" && whole >= 1 && whole <= 10) {
+        if (whole <= 3) sfx.countdown(whole);
+        else sfx.roamTick();
+      }
+    }
+  }
   edgeFx.update(frameDt * timeScale, racers, followed.mesh.position); // follows the slow-mo
 
   // The camera follows you. While you have no car (fell and waiting to respawn, or out of lives) it does what
@@ -701,7 +933,7 @@ function animate() {
   // moment first, so you see the fall and a quick roam respawn has no camera cut.
   fallenTime = player.fallen && !player.eliminated ? fallenTime + frameDt : 0;
   const standing = (r: Racer) => !r.eliminated && !r.fallen;
-  const spectateMode = matchOver
+  const spectateMode = matchOver || BLUR
     ? null
     : player.eliminated
       ? settings.eliminatedCamera
@@ -731,7 +963,7 @@ function animate() {
   // "SPECTATING" pill: with a respawn countdown while you wait to drop back in, without one when you are out
   const respawnIn = player.eliminated
     ? null
-    : Math.ceil(rounds.state === "roam" ? Math.max(player.respawnDelay, 0) : rounds.secondsToNextRoam);
+    : Math.ceil(BLUR || rounds.state === "roam" ? Math.max(player.respawnDelay, 0) : rounds.secondsToNextRoam);
   hud.setSpectate(spectateMode !== null, respawnIn);
 
   // Chase camera follows the smoothed position and heading. It stops following a car that falls
@@ -739,7 +971,7 @@ function animate() {
   // Speed effects (cyberpunk 6): how fast the followed car feels, and the camera extras that follow from it
   const speedOn = isSpeedTheme(settings.theme) && speedfx.enabled;
   // A car that fell (or is tumbling off the edge) no longer drives, so its speed is stale: let the effects fade out
-  const carGone = orbiting || followed.fallen || followed.tumbling || followed.y < DOOMED_DEPTH;
+  const carGone = orbiting || followed.fallen || followed.tumbling || followed.y < groundAt(followed.x, followed.z) + DOOMED_DEPTH;
   speedFx.update(
     frameDt,
     speedOn && !carGone
@@ -760,7 +992,7 @@ function animate() {
 
   const q = followed.mesh.quaternion;
   camTarget.copy(followed.mesh.position);
-  camTarget.y = Math.max(camTarget.y, -1);
+  camTarget.y = Math.max(camTarget.y, groundAt(camTarget.x, camTarget.z) - 1); // stops at the edge's height
   // Tumble camera: stop swinging with the spinning car, and shake once when the fall starts
   chaseCamera.tumbling = followed.tumbling;
   if (followed.tumbling && tumbleKickFor !== followed) {
@@ -778,6 +1010,7 @@ function animate() {
   // Heading from where the nose points (stays right while the car is pitched, rolled or tumbling)
   const camYaw = Math.atan2(2 * q.w * q.y + 2 * q.z * q.x, 1 - 2 * (q.x * q.x + q.y * q.y));
   chaseCamera.update(camTarget, camYaw, frameDt);
+  if (BLUR) followShadow(camTarget.x, camTarget.z);
 
   const flickerParams = isGlassTheme(settings.theme) ? wire5 : wire;
   const flickerOn = (settings.theme === "cyberpunk4" || isGlassTheme(settings.theme)) && flickerParams.edgeFlicker;
@@ -789,7 +1022,7 @@ function animate() {
   if (gameState === "playing") {
     carAudio.update(frameDt, racers, followed, followed === player ? lastDrive.throttle : 0.5, 0.55 + 0.45 * timeScale);
     audio.setMuffle(700 + timeScale * timeScale * 19300);
-    if (!matchOver) {
+    if (!matchOver && !BLUR) {
       const whole = Math.ceil(rounds.timeLeft);
       if (rounds.state !== tickState) {
         tickState = rounds.state;
@@ -820,16 +1053,18 @@ function animate() {
     `vert vel  ${player.body.linvel().y.toFixed(2)}\n` +
     `grounded  ${player.controller.grounded}\n` +
     `drifting  ${player.controller.drifting}\n` +
-    `tile      ${tileGrid.colorAt(player.mesh.position.x, player.mesh.position.z)?.name ?? "none"}\n` +
-    `-- rounds --\n` +
-    `round     ${rounds.round} (${rounds.state})\n` +
-    `pressure  ${rounds.director.level}\n` +
-    `targets   ${rounds.targets}\n` +
-    `rings     ${tileGrid.ringsLeft}${rounds.shrinkPlanned ? " (falls after)" : ""}\n` +
-    `alive     ${lastAlive}/${racers.length}\n` +
-    `fell last ${rounds.director.lastFell}\n` +
-    `no-shrink ${rounds.director.roundsSinceShrink}\n` +
-    `final rds ${rounds.director.finalRounds}\n` +
+    (BLUR
+      ? `position  ${player.x.toFixed(0)}, ${player.z.toFixed(0)}\n`
+      : `tile      ${tileGrid.colorAt(player.mesh.position.x, player.mesh.position.z)?.name ?? "none"}\n` +
+        `-- rounds --\n` +
+        `round     ${rounds.round} (${rounds.state})\n` +
+        `pressure  ${rounds.director.level}\n` +
+        `targets   ${rounds.targets}\n` +
+        `rings     ${tileGrid.ringsLeft}${rounds.shrinkPlanned ? " (falls after)" : ""}\n` +
+        `alive     ${lastAlive}/${racers.length}\n` +
+        `fell last ${rounds.director.lastFell}\n` +
+        `no-shrink ${rounds.director.roundsSinceShrink}\n` +
+        `final rds ${rounds.director.finalRounds}\n`) +
     `fps       ${fpsSmooth.toFixed(0)}\n` +
     `worst ms  ${worstShown.toFixed(1)}`;
 

@@ -20,6 +20,8 @@ export interface BotWorld {
   skill: number; // 1..10, from the settings panel
   mix: number; // 0 = mostly clumsy bots, 1 = mixed, 2 = mostly sharp bots
   cars: { x: number; z: number }[]; // every car on the platform, this bot's own included
+  free?: boolean; // Blur mode: no rounds, the bots just cruise around the big platform
+  cruiseSpeed?: number; // Blur mode: share of top speed the bots cruise at
 }
 
 // Bot personalities. Each is a set of numbers that bends the skill-based behavior.
@@ -94,6 +96,7 @@ export class BotBrain {
     this.lastArchetype = archetypeFor(this.roll, w.mix);
     const t = TRAITS[this.lastArchetype];
     const s = clamp((w.skill - 1) / 9 + this.personal + t.skillBias, 0, 1);
+    if (w.free) return this.cruise(car, w, s, dt);
 
     if (w.state === "running") {
       if (w.round !== this.lastRound) {
@@ -193,6 +196,28 @@ export class BotBrain {
       this.wanderTimer = 2 + Math.random() * 2;
     }
     return this.goTo(car, this.targetX, this.targetZ, 5);
+  }
+
+  // Blur mode: drive fast to a random point on the inner part of the platform, then pick another
+  // Blur mode: set by the combat brain (combat.ts) to a pickup or a rival to chase; null = cruise around
+  goal: { x: number; z: number } | null = null;
+
+  private cruise(car: BotCar, w: BotWorld, s: number, dt: number): DriveInput {
+    if (this.goal) {
+      // Full speed at a goal: a pickup or a rival (goTo still slows down near it)
+      const top = CAR_PARAMS.maxForward * Math.min(1, (w.cruiseSpeed ?? 0.55) * (1.1 + 0.5 * s));
+      return this.goTo(car, this.goal.x, this.goal.z, top);
+    }
+    this.wanderTimer -= dt;
+    const arrived = Math.hypot(this.targetX - car.x, this.targetZ - car.z) < 6;
+    if (this.wanderTimer <= 0 || arrived || !this.hasTarget) {
+      const p = w.grid.randomPoint(0.7); // stay well away from the edge (square or bowl)
+      this.targetX = p.x;
+      this.targetZ = p.z;
+      this.hasTarget = true;
+      this.wanderTimer = 5 + Math.random() * 4;
+    }
+    return this.goTo(car, this.targetX, this.targetZ, CAR_PARAMS.maxForward * Math.min(1, (w.cruiseSpeed ?? 0.55) * (0.8 + 0.4 * s)));
   }
 
   // Steer toward a point, and slow down on the way in so the car stops on it instead of overshooting.
