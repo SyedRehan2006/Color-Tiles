@@ -420,6 +420,11 @@ export class SynthWorld {
     this.group.visible = on;
   }
 
+  // The renderer's pixel ratio changed (graphics level or dynamic resolution): star sizes are in pixels
+  setPixelRatio(ratio: number) {
+    this.starMat.uniforms.uScale.value = ratio;
+  }
+
   // Copy the current scenery values into the shaders and rebuild the mountains if their shape changed
   configure(p: SceneryParams = scenery) {
     const sk = this.skyMat.uniforms;

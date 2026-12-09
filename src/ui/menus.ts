@@ -1,6 +1,7 @@
 // Pause menu and the pause button (plain HTML over the canvas, like the HUD).
 // The main menu is src/ui/mainMenu.ts, an overlay on the same page.
 import { createVolumeSliders } from "../audio/audioUi";
+import { createGraphicsSelects } from "./graphicsSelects";
 
 const STYLE = `
 .mn { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
@@ -44,7 +45,7 @@ export class Menus {
     const resume = this.button("Resume", "primary", cb.onResume);
     const restart = this.button("Restart", "", cb.onRestart);
     const quit = this.button("Main menu", "", cb.onQuitToMenu);
-    this.pause.append(resume, restart, quit, createVolumeSliders());
+    this.pause.append(resume, restart, quit, createVolumeSliders(), createGraphicsSelects()); // graphics: temporary, P5 moves it to Settings
 
     // Small pause button for mouse and touch players
     this.pauseButton = document.createElement("button");
