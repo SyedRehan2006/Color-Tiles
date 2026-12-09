@@ -81,7 +81,36 @@ So the useful rewards are **cosmetic** and **progression**. That means revisitin
 - **Ad buttons are hidden until ads are live.** During Basic Launch the SDK reports ads as disabled, so the rewarded buttons don't show at all. That avoids "rewarded buttons without effect", which CrazyGames rejects, and nobody loses a reward later. They appear by themselves at Full Launch.
 - Background, from the research: CrazyGames' docs say nothing about rewarded ads counting in Basic Launch; it is judged on playtime, day-1 retention, conversion and CTR. No rule says rewarded ads are required for Full Launch.
 
-## Multiplayer notes (for #2)
+## Strategy planning (started 2026-12-09)
+
+Topics, in order:
+1. Goals and principles
+2. Progression loop (coins, XP, levels, daily bonus)
+3. Garage and cosmetics (what, prices; free / earned / premium)
+4. Rewarded ad placements and caps
+5. Midgame and banner placements
+6. In-game purchases (IAP: what to sell, CrazyGames' Xsolla setup, the coin economy)
+7. Multiplayer tie-in (server-awarded coins, anti-cheat)
+
+### 1. Goals and principles (proposed, not confirmed)
+
+**Goals, in order:**
+1. **Pass Basic Launch:** playtime, day-1 retention, conversion, CTR. Monetization must help or at least not hurt these.
+2. **Earn from ads at Full Launch:** rewarded (highest per view) + midgame (most views).
+3. **Earn from IAP if CrazyGames invites us,** on top of ads, without splitting players into payers and non-payers.
+
+**Principles:**
+1. **No pay-to-win.** Nothing earned or bought helps in a match. Online fairness comes first.
+2. **Free players can enjoy everything that matters.** Coins from play unlock most cosmetics.
+3. **Ads are a choice,** except the midgame at natural breaks (capped by CrazyGames).
+4. **No real-money loot boxes.** Direct purchases only (loot box sales are restricted in BE, NL and others, and the audience is young).
+5. **No dark patterns:** no fake timers, no pressure popups, no hidden "no thanks", no ad walls. The audience is PEGI 12 and young.
+6. **Adblock players are never punished** (CrazyGames rule).
+7. **The first minutes are clean:** no ads and no shop pushing before the player has had fun.
+
+**Targets (to check after launch):** 10+ min average playtime, 10%+ day-1 retention, and at Full Launch about 3-5 ad views per session (top driving games average ~7 per play).
+
+### Multiplayer notes (for #2)
 
 - Online, the match **doesn't pause** for an ad. Ads only play **after** the match, on the results screen or when leaving it.
 - **Rematch with the same players:** an ad shouldn't make a player miss the start of the rematch. Either the room waits for everyone, or the midgame plays only when leaving for the menu / new matchmaking. Decided with #2.

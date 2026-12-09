@@ -667,6 +667,7 @@ function resetArena() {
   tumbleFloor.clear();
   edgeFx.clear();
   tireFx.fadeAll(); // no skid marks left over from the last match
+  carFx.clear(); // nor trails, pops or impact sparks
   tileGrid.resetPlatform(); // the rings that fell come back
   tileGrid.shuffleColors();
   platform.rebuild();
