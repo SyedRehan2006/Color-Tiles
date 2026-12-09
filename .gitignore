@@ -26,3 +26,6 @@ dist-poki
 
 # Local test art only, never committed or shipped (docs/mechanics/08_c7_powerups.md)
 dev-art
+
+# Agent worktrees (temporary copies of the repo)
+.claude/worktrees/
