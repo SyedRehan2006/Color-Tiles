@@ -50,7 +50,7 @@ import { CAR_PARAMS } from "./game/carController";
 import { cardColor } from "./render/powerCards";
 import { type AppState, hideLoadingLine, sdkLoadingStart, sdkLoadingStop } from "./game/appState";
 import { MainMenu } from "./ui/mainMenu";
-import { CAMERA_PARAMS } from "./render/chaseCamera";
+import { CAMERA_PARAMS, fairFov } from "./render/chaseCamera";
 import { initPlatform, platform as portal } from "./platform/platform"; // "portal": main.ts already has a tile "platform"
 
 // Which mode this page was opened with (?mode=blur). Blur: one big glass platform, no tiles or rounds.
@@ -892,8 +892,9 @@ function updateMenuCamera(dt: number) {
   const shift = camera.aspect > 1 ? side * 0.28 : 0; // portrait: the buttons sit below, keep the platform centered
   menuLook.set(-sa * shift, 0, ca * shift); // to the camera's left (its right is (sin, 0, -cos))
   camera.lookAt(menuLook);
-  if (camera.fov !== CAMERA_PARAMS.fov) {
-    camera.fov = CAMERA_PARAMS.fov;
+  const menuFov = fairFov(CAMERA_PARAMS.fov, camera.aspect); // 4:3 sees the sides like 16:9 (chaseCamera.ts)
+  if (camera.fov !== menuFov) {
+    camera.fov = menuFov;
     camera.updateProjectionMatrix();
   }
 }

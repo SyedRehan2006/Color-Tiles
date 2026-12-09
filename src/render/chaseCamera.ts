@@ -25,6 +25,20 @@ export const CAMERA_PARAMS = {
   orbitFollow: 2.5, // 1/s: how quickly the camera glides to the orbit
 };
 
+// Fair view on every screen: the field of view is set vertically (fov above), so a narrow screen would see
+// less to the sides. Below 16:9 (4:3 tablets) the vertical FOV is widened until the horizontal view matches
+// what a 16:9 screen sees; at 16:9 and wider (20:9 phones, 21:9 monitors) it stays as it is.
+// Unity comparison: like switching the camera's FOV axis to horizontal, but only for screens narrower than 16:9.
+export const FAIR_ASPECT = 16 / 9;
+const MAX_FAIR_FOV = 100; // degrees: portrait screens stop widening here (CrazyGames asks to rotate anyway)
+// Dev only: ?fairfov=off shows the old fixed vertical FOV, to compare
+const FAIR_OFF = import.meta.env.DEV && new URLSearchParams(location.search).get("fairfov") === "off";
+export function fairFov(vfov: number, aspect: number): number {
+  if (FAIR_OFF || !(aspect > 0) || aspect >= FAIR_ASPECT) return vfov;
+  const half = Math.atan((Math.tan((vfov * Math.PI) / 360) * FAIR_ASPECT) / aspect);
+  return Math.min(Math.max(vfov, MAX_FAIR_FOV), (half * 360) / Math.PI);
+}
+
 // Follows a target from behind and above. Call update() once per rendered frame.
 export class ChaseCamera {
   private camera: THREE.PerspectiveCamera;
@@ -113,7 +127,8 @@ export class ChaseCamera {
     this.tumbleBlend += ((this.tumbling ? 1 : 0) - this.tumbleBlend) * (1 - Math.exp(-p.tumbleBlendSpeed * dt));
     const tb = this.tumbleBlend;
     this.trauma = Math.max(0, this.trauma - dt * 1.2);
-    const fov = p.fov + this.extraFov + this.trauma * this.trauma * p.tumbleFovPunch;
+    // The extras (speed, punch) are added as if on a 16:9 screen, then the whole view is made fair for this one
+    const fov = fairFov(p.fov + this.extraFov + this.trauma * this.trauma * p.tumbleFovPunch, this.camera.aspect);
     if (Math.abs(this.camera.fov - fov) > 1e-4) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();

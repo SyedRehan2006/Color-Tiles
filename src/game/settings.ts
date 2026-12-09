@@ -121,8 +121,10 @@ export const CHOICES = {
   tilePalette: ["classic", "themed"], // classic = the original tile colors, themed = colors tuned to the theme
   carShape: ["mixed", "sedan", "truck", "buggy"],
   touchControls: ["auto", "on", "off"], // auto = only on touch devices; on = also on desktop (for testing)
+  // Not used any more: steering is a player choice now, saved per device (src/game/controlPrefs.ts). Kept so the
+  // release config (src/releaseConfig.ts) and old saves still fit.
   touchSteer: ["joystick", "arrows"],
-  touchPedals: ["manual", "auto"], // manual = GAS + BRAKE buttons; auto = always accelerating, BRAKE only
+  touchPedals: ["manual", "auto"], // dev only: manual = GAS + BRAKE buttons; auto = always accelerating, BRAKE only (the release build is always manual)
   // What the camera does when you have no car to drive: orbit = slow circle around the platform, watch a car = follow a survivor
   fallenCamera: ["orbit", "watch a car"], // you fell and wait for the next round to respawn
   eliminatedCamera: ["watch a car", "orbit"], // you are out of lives

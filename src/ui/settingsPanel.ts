@@ -10,6 +10,7 @@ import {
   type NumberSettingKey,
 } from "../game/settings";
 import { modeFromUrl } from "../game/mode";
+import { BUTTON_SIZES, OPACITY_MIN, STEER_MODES, getControlPrefs, resetControlHints, setControlPrefs } from "../game/controlPrefs";
 
 // Blur mode shows only what applies to it (no timers, tiles, shrinking or lives)
 const BLUR = modeFromUrl() === "blur";
@@ -312,8 +313,8 @@ export class SettingsPanel {
       <p class="sp-note">On-screen buttons for phones. "on" shows them on desktop too, for testing.</p>`;
     this.panel.appendChild(touchTitle);
     this.addSelect("touchControls", "Show controls", false);
-    this.addSelect("touchSteer", "Steering", false);
-    this.addSelect("touchPedals", "Pedals", false);
+    this.addSelect("touchPedals", "Pedals (dev only)", false);
+    this.addControlPrefs();
 
     const camTitle = document.createElement("div");
     camTitle.innerHTML = `<div class="sp-sep"></div><h3>Camera</h3>
@@ -467,6 +468,61 @@ export class SettingsPanel {
 
     document.body.append(gear, this.panel);
     this.refresh();
+  }
+
+  // The player's own control choices (saved per device in controlPrefs.ts, also in the release build). The real
+  // Settings screen (P5) uses the same API; these rows are here for testing until then.
+  private addControlPrefs() {
+    const row = (label: string, input: HTMLElement) => {
+      const r = document.createElement("label");
+      r.className = "sp-row";
+      const t = document.createElement("span");
+      t.textContent = label;
+      r.append(t, input);
+      this.panel.appendChild(r);
+    };
+    const select = <T extends string>(label: string, options: readonly T[], get: () => T, set: (v: T) => void) => {
+      const sel = document.createElement("select");
+      for (const o of options) sel.add(new Option(o, o));
+      sel.value = get();
+      sel.addEventListener("change", () => {
+        set(sel.value as T);
+        sel.blur();
+      });
+      row(label, sel);
+    };
+    const check = (label: string, get: () => boolean, set: (v: boolean) => void) => {
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = get();
+      box.addEventListener("change", () => {
+        set(box.checked);
+        box.blur();
+      });
+      row(label, box);
+    };
+    const p = getControlPrefs;
+    select("Steering", STEER_MODES, () => p().steer, (steer) => setControlPrefs({ steer }));
+    select("Button size", BUTTON_SIZES, () => p().size, (size) => setControlPrefs({ size }));
+    const opacity = document.createElement("input");
+    opacity.type = "range";
+    opacity.min = String(OPACITY_MIN);
+    opacity.max = "1";
+    opacity.step = "0.05";
+    opacity.value = String(p().opacity);
+    opacity.addEventListener("input", () => setControlPrefs({ opacity: Number(opacity.value) }));
+    row("Button opacity", opacity);
+    check("Left-handed (mirror)", () => p().leftHanded, (leftHanded) => setControlPrefs({ leftHanded }));
+    check("Vibration on press", () => p().vibration, (vibration) => setControlPrefs({ vibration }));
+    const hints = document.createElement("button");
+    hints.type = "button";
+    hints.className = "sp-reset";
+    hints.textContent = "Show the first-match hints again";
+    hints.addEventListener("click", () => {
+      resetControlHints();
+      hints.blur();
+    });
+    this.panel.appendChild(hints);
   }
 
   // `only`: limit the options to these (Blur mode only offers the themes with mountains)
