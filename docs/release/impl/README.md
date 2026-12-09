@@ -6,9 +6,9 @@ Build specs for the agents. Each package has its own file with its scope, the fi
 | --- | --- | --- | --- |
 | 1 | P1 Single page (menu + game on one page) | `P1_single-page.md` | Done, playtested 2026-12-09 |
 | 1 | P2 Car effects | `P2_car-effects.md` | Done, playtested 2026-12-09 |
-| 2 | P3 Platform layer (CrazyGames SDK) + compliance | `P3_platform-layer.md` | Building |
-| 2 | P4 Performance tools + Graphics levels | `P4_performance.md` | Building |
-| 2 | P7 Mobile controls (layout A) + screen sizes + fair camera | `P7_mobile-controls.md` | Building |
+| 2 | P3 Platform layer (CrazyGames SDK) + compliance | `P3_platform-layer.md` | Done, awaiting playtest |
+| 2 | P4 Performance tools + Graphics levels | `P4_performance.md` | Done, awaiting playtest |
+| 2 | P7 Mobile controls (layout A) + screen sizes + fair camera | `P7_mobile-controls.md` | Done, awaiting playtest |
 | 3 | P5 UI theme layer + all screens (incl. results) | to write | |
 | 3 | P6 Drivable menu + transition + 3D podium | to write | |
 
@@ -24,6 +24,6 @@ Build specs for the agents. Each package has its own file with its scope, the fi
 - **Multiplayer-ready:** effects and UI read from car state (position, speed, steer, throttle, grounded, drifting), never from the local keyboard directly, so other players' cars will look the same later.
 - **No allocations per frame** in effect code: pools, as `tireFx.ts` does.
 - Keep code comments in the existing style (plain words, Unity comparisons where helpful).
-- Must pass `npx tsc --noEmit` and `npm run build`. Don't break `npm run build:poki` (it becomes the CrazyGames build in P3).
+- Must pass `npx tsc --noEmit` and `npm run build`. Also `npm run build:crazygames` (the release build).
 - Don't commit; the main session reviews and merges.
 - `node_modules` isn't in a fresh worktree: link it with `cmd /c mklink /J node_modules "D:\Rehans stuff\Poki\car-color-tiles\node_modules"` from the worktree root.
