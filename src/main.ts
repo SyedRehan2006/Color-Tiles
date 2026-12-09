@@ -23,6 +23,7 @@ import { SynthWorld } from "./render/synthWorld";
 import { neon } from "./render/neonParams";
 import { createPostFx } from "./render/postFx";
 import { VisualPanel, loadVisualConfig } from "./ui/visualPanel";
+import { PowerPanel } from "./ui/powerPanel";
 import { Hud } from "./ui/hud";
 import { SettingsPanel } from "./ui/settingsPanel";
 import { GameplayPanel } from "./ui/gameplayPanel";
@@ -40,6 +41,12 @@ import { createGlassArena } from "./render/glassArena";
 import { Combat, type CombatEvent } from "./game/combat";
 import { CombatFx } from "./render/combatFx";
 import { BlurHud } from "./ui/blurHud";
+import { C7Powers } from "./game/c7Powers";
+import { C7Fx } from "./render/c7Fx";
+import { C7Darts } from "./render/c7Darts";
+import { c7cam, dartfx } from "./render/fxParams";
+import { CAR_PARAMS } from "./game/carController";
+import { cardColor } from "./render/powerCards";
 
 // Which mode the menu opened (game.html?mode=blur). Blur: one big glass platform, no tiles or rounds.
 const BLUR = modeFromUrl() === "blur";
@@ -170,6 +177,8 @@ if (!POKI) {
 }
 // Palette button, bottom right: live tuning of the cyberpunk 2 look (tiles, glow, sky)
 const visualPanel = POKI ? null : new VisualPanel(() => applyLook());
+// Dev server only: power-up cards on the left, each opening that power-up's own tuning panel (cyberpunk 7)
+if (import.meta.env.DEV && BLUR && !POKI) new PowerPanel(() => applyLook(), () => applyPlatformSettings());
 const rounds = new RoundController(tileGrid, settings);
 rounds.onTilesVanish = (tiles, ring) => {
   platform.vanish(tiles);
@@ -242,6 +251,8 @@ const CAR_COLORS = [
   0x94a3b8, 0x84cc16, 0x0ea5e9, 0xf43f5e, 0x8b5cf6, 0xd97706, 0x10b981, 0xe2e8f0,
 ];
 let racers: Racer[] = [];
+const dummies = new Set<Racer>(); // cyberpunk 7 test targets that stay parked
+const PARKED = { throttle: 0, steer: 0, handbrake: false, jumpPressed: false };
 let player!: Racer;
 let followed!: Racer; // the car the camera watches: you, or a survivor once you are out
 let matchOver = false; // a winner is decided: rounds stop
@@ -259,6 +270,16 @@ const combat = new Combat();
 // The other Blur themes keep the combat. Read live: a theme switch rebuilds the cars and restarts.
 const combatOn = () => BLUR && !isNewBlurTheme(settings.theme);
 let fighting = false; // combat is running this match (set in restartMatch)
+// Cyberpunk 7, power-ups step 1 (docs/mechanics/08_c7_powerups.md): only the pickup cards and the HUD slots.
+// No firing, health, timer, points or leaderboard yet.
+let cardsOnly = false;
+const c7 = new C7Powers(); // cyberpunk 7's own power-ups, built one at a time
+let pullNow = 0; // m: cyberpunk 7 camera pull-back at speed right now (smoothed)
+const c7fx = new C7Fx(scene); // their effects (pickup flash + tint, boost, light trails)
+c7fx.camera = camera; // the light trails turn to face the camera
+const c7darts = new C7Darts(scene); // how cyberpunk 7's darts look in flight
+c7darts.camera = camera;
+let combatRun = false; // fighting or cardsOnly: the combat simulation runs (pickups at least)
 const combatFx = BLUR ? new CombatFx(scene) : null;
 const blurHud = BLUR ? new BlurHud() : null;
 let blurTimeLeft = 0; // s left in the Blur match
@@ -271,9 +292,14 @@ function buildRacers() {
   racers = [];
   player = new Racer(world, scene, tileGrid, CAR_COLORS[0], null, MAX_LIVES);
   racers.push(player);
-  const bots = BLUR && !combatOn() ? 0 : settings.botCount; // cyberpunk 7: just you
+  // Cyberpunk 7: no real bots yet, just test targets for the power-ups: parked cars and slow drivers that never attack
+  const c7 = BLUR && !combatOn();
+  const bots = c7 ? settings.c7Dummies + settings.c7Drivers : settings.botCount;
+  dummies.clear();
   for (let i = 0; i < bots; i++) {
-    racers.push(new Racer(world, scene, tileGrid, CAR_COLORS[(i + 1) % CAR_COLORS.length], new BotBrain((i + 0.5) / bots), MAX_LIVES));
+    const r = new Racer(world, scene, tileGrid, CAR_COLORS[(i + 1) % CAR_COLORS.length], new BotBrain((i + 0.5) / bots), MAX_LIVES);
+    racers.push(r);
+    if (c7 && i < settings.c7Dummies) dummies.add(r);
   }
   followed = player;
   applyRacerLooks();
@@ -390,7 +416,7 @@ function dropInMiddle(r: Racer) {
     }
   }
   r.respawnAt(bestX, bestZ, r === player ? (scenery.sunAngle * Math.PI) / 180 : undefined);
-  if (fighting) combat.onRespawn(combat.fighterOf(r)); // full health again
+  if (combatRun) combat.onRespawn(combat.fighterOf(r)); // full health again
   if (r === followed) {
     chaseCamera.snap();
     if (!quietDrops) sfx.respawn();
@@ -399,7 +425,7 @@ function dropInMiddle(r: Racer) {
 
 // Blur mode: falling off the edge costs nothing yet, the car just drops back in after a moment
 function blurFall(r: Racer) {
-  if (fighting) combat.onFall(combat.fighterOf(r)); // a knock-off for whoever hit it last, or a penalty
+  if (combatRun) combat.onFall(combat.fighterOf(r)); // a knock-off for whoever hit it last, or a penalty
   r.markFallen();
   r.respawnDelay = settings.blurRespawnDelay;
 }
@@ -418,6 +444,9 @@ function onCombatEvent(e: CombatEvent) {
   switch (e.type) {
     case "pickup":
       if (e.who === me) sfx.pickup();
+      if (cardsOnly) {
+        c7fx.onPickup(e.who.racer, cardColor(e.kind), e.who === me); // the color of the card art itself
+      }
       break;
     case "fire": {
       const h = e.who === me ? { vol: 1, pan: 0 } : heardAt(e.who.racer.x, e.who.racer.z);
@@ -591,12 +620,20 @@ function restartMatch() {
   matchOver = false;
   if (BLUR) {
     fighting = combatOn();
-    combat.active = fighting;
-    if (fighting) combat.reset(tileGrid);
+    cardsOnly = !fighting;
+    combatRun = fighting || cardsOnly;
+    combat.active = combatRun;
+    combat.playerPickupsOnly = cardsOnly; // cyberpunk 7: the test cars don't take cards
+    if (combatRun) combat.reset(tileGrid);
+    c7.reset(combat.fighters);
+    c7darts.clear();
     combatFx!.clear();
-    combatFx!.setVisible(fighting);
+    combatFx!.setVisible(combatRun);
+    combatFx!.plainCards = isNewBlurTheme(settings.theme); // cyberpunk 7: just the card, no beam or ring
+    c7fx.setVisible(cardsOnly);
     blurHud!.hideResults();
-    blurHud!.setVisible(fighting);
+    blurHud!.setVisible(combatRun);
+    blurHud!.setSlotsOnly(cardsOnly);
     blurTimeLeft = settings.blurMatchTime;
     blurWhole = -1;
   }
@@ -713,6 +750,7 @@ if (!POKI) document.body.appendChild(debugText);
 let jumpCount = 0;
 
 const FIXED_DT = 1 / 60;
+const camAim = new THREE.Vector3(); // the camera's look direction, for aiming darts
 let accumulator = 0;
 let last = performance.now();
 
@@ -778,16 +816,22 @@ function animate() {
     // Everyone drives: you from the keyboard, bots from their brain (same inputs, same controller)
     lastDrive = input.read();
     if (lastDrive.jumpPressed) jumpCount++;
-    if (fighting) {
-      touch.combat = true;
+    if (combatRun) {
+      touch.combat = fighting; // cards only: no FIRE / BACK / NEXT buttons yet
       const k = keyboard.readCombat();
       const t = touch.readCombat();
       const me = combat.fighters[0];
       if (!matchOver && gameState === "playing") {
         if (k.cycle || t.cycle) combat.cycle(me);
-        if (k.fire || t.fire) combat.fire(me, false);
-        if (k.fireBack || t.fireBack) combat.fire(me, true);
-        for (const f of combat.fighters) if (f.racer.brain) combat.botThink(f, FIXED_DT, settings.botSkill);
+        if (fighting && (k.fire || t.fire)) combat.fire(me, false);
+        if (fighting && (k.fireBack || t.fireBack)) combat.fire(me, true);
+        // Cyberpunk 7: E fires the selected card forward, R backward (the boost goes forward either way)
+        if (cardsOnly && (k.fire || t.fire || k.fireBack || t.fireBack)) {
+          // Darts aim where the camera looks (flat, along the floor) when that's switched on
+          const aim = settings.c7DartCamAim ? camera.getWorldDirection(camAim) : null;
+          c7.fire(me, !(k.fire || t.fire), aim);
+        }
+        if (fighting) for (const f of combat.fighters) if (f.racer.brain) combat.botThink(f, FIXED_DT, settings.botSkill);
       }
     } else touch.combat = false;
     botCars.length = 0;
@@ -801,14 +845,16 @@ function animate() {
       mix: settings.botMix,
       cars: botCars,
       free: BLUR,
-      cruiseSpeed: settings.blurBotSpeed,
+      cruiseSpeed: cardsOnly ? settings.c7DriverSpeed : settings.blurBotSpeed, // cyberpunk 7 test drivers go slowly
     };
     for (const r of racers) {
       if (r.fallen) continue;
       if (r.tumbling) continue; // a tumbling car is a free rigid body: no steering, no grip, just physics
-      let drive = r.brain
-        ? r.brain.drive({ x: r.x, z: r.z, yaw: r.yaw, forwardSpeed: r.controller.forwardSpeed }, botView, FIXED_DT)
-        : lastDrive;
+      let drive = dummies.has(r)
+        ? PARKED
+        : r.brain
+          ? r.brain.drive({ x: r.x, z: r.z, yaw: r.yaw, forwardSpeed: r.controller.forwardSpeed }, botView, FIXED_DT)
+          : lastDrive;
       if (fighting) drive = combat.driveOverride(combat.fighterOf(r), drive); // stunned cars lose control
       r.controller.update(drive, FIXED_DT);
     }
@@ -854,9 +900,10 @@ function animate() {
       });
     }
     if (!matchOver && !BLUR) rounds.update(FIXED_DT); // may drop cars back in when a roam starts
-    if (fighting) {
+    if (combatRun) {
       combat.update(FIXED_DT); // shots, traps, storms, pickups, wrecks
-      if (!matchOver) {
+      if (cardsOnly) c7.update(combat.fighters, FIXED_DT); // cyberpunk 7 power-ups (boost)
+      if (!matchOver && fighting) {
         blurTimeLeft -= FIXED_DT;
         if (blurTimeLeft <= 0) endBlurMatch();
       }
@@ -911,11 +958,34 @@ function animate() {
     r.render(alpha, frameDt);
   }
   tireFx.update(frameDt, racers, followed.mesh.position);
-  if (fighting) {
+  // Cyberpunk 7 darts in flight, drawn a little past the last physics tick so they move smoothly; sparks where they hit
+  for (const e of c7.impacts) if (combatRun && cardsOnly) c7darts.impact(e);
+  c7.impacts.length = 0;
+  for (const s of c7.shots) {
+    if (!(combatRun && cardsOnly)) continue;
+    const mine = s.f === combat.fighters[0];
+    c7darts.onShot(s.f.racer, s.dx, s.dz, s.off, mine);
+    if (mine && dartfx.hudPopOn) blurHud!.dartPop = true;
+  }
+  c7.shots.length = 0;
+  c7darts.update(combatRun && cardsOnly ? c7.darts : [], cardColor("darts"), settings.c7DartLook, settings.c7DartSize, accumulator, frameDt * timeScale, {
+    turns: settings.c7TwinTurns, roll: settings.c7TwinRoll, spread: settings.c7TwinSpread, head: settings.c7TwinHead,
+  });
+  if (combatRun) {
     for (const e of combat.events) onCombatEvent(e);
     combat.events.length = 0;
+    combatFx!.takeBurst = !cardsOnly; // cyberpunk 7: a taken card just vanishes
     combatFx!.update(frameDt * timeScale, combat, camera.position);
+    if (cardsOnly) {
+      for (const f of c7.fired) if (f === combat.fighters[0]) c7fx.onBoost(cardColor("surge")); // your boost: FOV kick + outward flash
+      for (const f of combat.fighters) c7fx.setBoost(f.racer, c7.level(f), cardColor("surge")); // boost light trails
+      c7fx.update(frameDt * timeScale);
+    }
+    c7.fired.length = 0;
+    blurHud!.dartsLeft = cardsOnly ? c7.dartsLeft(combat.fighters[0]) : -1;
     blurHud!.update(blurTimeLeft, combat.fighters[0], combat.ranking());
+  }
+  if (fighting) {
     const whole = Math.ceil(blurTimeLeft);
     if (whole !== blurWhole && !matchOver) {
       blurWhole = whole;
@@ -985,9 +1055,16 @@ function animate() {
       : null,
   );
   if (import.meta.env.DEV && devSpeedLevel !== null) speedFx.level = devSpeedLevel; // dev only: ?speed=0.8 for screenshots
-  chaseCamera.extraFov = speedFx.level * speedfx.fovKick;
+  // Cyberpunk 7 camera: carried with the car (no lag from speed), plus an optional smooth pull-back at speed
+  const c7Cam = BLUR && isNewBlurTheme(settings.theme);
+  chaseCamera.carryWithCar = c7Cam;
+  const pullTarget = c7Cam && c7cam.pullBack && !carGone ? c7cam.pullDist * Math.min(1.6, Math.abs(followed.controller.forwardSpeed) / CAR_PARAMS.maxForward) : 0;
+  pullNow += (pullTarget - pullNow) * (1 - Math.exp(-frameDt / Math.max(0.01, c7cam.pullSmooth)));
+  chaseCamera.extraDistance = c7Cam ? pullNow : 0;
+  chaseCamera.extraFov = (speedfx.fovKickOn ? speedFx.level * speedfx.fovKick : 0) + (cardsOnly ? c7fx.fov : 0);
   chaseCamera.roll = speedFx.roll;
-  chaseCamera.shake = speedOn ? Math.min(1, speedFx.shake + speedFx.level * 0.12) * speedfx.shake : 0;
+  chaseCamera.pushBack = cardsOnly ? c7darts.camKick : 0;
+  chaseCamera.shake = (speedOn ? Math.min(1, speedFx.shake + speedFx.level * 0.12) * speedfx.shake : 0) + (cardsOnly ? c7fx.shake : 0);
   postFx.setSpeed(speedFx.level, speedfx);
 
   const q = followed.mesh.quaternion;

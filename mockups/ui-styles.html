@@ -1,0 +1,562 @@
+<!doctype html>
+<!--
+  UI style mockups for the #3 UI redesign (docs/release/04_ui-redesign.md).
+  Dev only: not part of the build (vite.config.ts only builds index.html and game.html).
+  Open with the dev server running: http://localhost:5173/Color-Tiles/mockups/ui-styles.html
+  The background is a CSS stand-in for the real 3D scene. Fonts load from Google Fonts here only;
+  the real game would ship its own font files.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Neo-Rider UI mockups</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Rajdhani:wght@600;700&family=Lilita+One&family=Nunito:wght@800;900&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #111; color: #eee; font-family: system-ui, sans-serif; overflow: hidden; }
+
+  /* ---------- mockup toolbar (not part of the design) ---------- */
+  .bar { height: 56px; display: flex; gap: 18px; align-items: center; padding: 0 16px; background: #1c1c1c; border-bottom: 1px solid #333; font-size: 13px; }
+  .bar .grp { display: flex; gap: 4px; align-items: center; }
+  .bar .grp > span { opacity: .6; margin-right: 4px; }
+  .bar button { background: #2a2a2a; color: #ddd; border: 1px solid #444; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .bar button.on { background: #ffe500; color: #111; border-color: #ffe500; font-weight: 700; }
+  .bar .note { margin-left: auto; opacity: .55; font-size: 12px; }
+  .stage { position: absolute; top: 56px; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; }
+  .frame { position: relative; flex: none; overflow: hidden; container-type: size; transform-origin: center; box-shadow: 0 0 0 1px #444, 0 10px 40px #000; }
+
+  /* ---------- stand-in 3D scene ---------- */
+  .scene { position: absolute; inset: 0; overflow: hidden;
+    background: linear-gradient(#070218 0%, #1d0846 38%, #4a1366 56%, #b02a7a 64%, #ff5fa2 66%, #0b0318 66.3%); }
+  .stars { position: absolute; inset: 0 0 40% 0; background-image:
+    radial-gradient(1px 1px at 12% 20%, #fff8, transparent), radial-gradient(1px 1px at 33% 8%, #fff9, transparent),
+    radial-gradient(1px 1px at 57% 25%, #fff7, transparent), radial-gradient(1.5px 1.5px at 78% 12%, #fffa, transparent),
+    radial-gradient(1px 1px at 90% 30%, #fff6, transparent), radial-gradient(1px 1px at 22% 38%, #fff5, transparent),
+    radial-gradient(1px 1px at 68% 40%, #fff6, transparent), radial-gradient(1px 1px at 45% 15%, #fff8, transparent); }
+  .sun { position: absolute; left: 50%; top: 27%; width: 34cqh; height: 34cqh; transform: translateX(-50%); border-radius: 50%;
+    background: linear-gradient(#ffe36a 10%, #ff7a3d 55%, #ff2f8f 90%);
+    -webkit-mask-image: linear-gradient(#000 52%, transparent 52% 56%, #000 56% 64%, transparent 64% 69%, #000 69% 77%, transparent 77% 83%, #000 83%);
+            mask-image: linear-gradient(#000 52%, transparent 52% 56%, #000 56% 64%, transparent 64% 69%, #000 69% 77%, transparent 77% 83%, #000 83%);
+    filter: drop-shadow(0 0 4cqh #ff4f9a88); }
+  .mtns { position: absolute; left: 0; right: 0; top: 44%; height: 22.5%; filter: drop-shadow(0 -0.3cqh 0.5cqh #ff3df0aa); }
+  .mtns i { position: absolute; inset: 0; background: #14062c;
+    clip-path: polygon(0 100%, 0 55%, 7% 30%, 13% 60%, 20% 20%, 28% 62%, 34% 45%, 40% 75%, 60% 75%, 66% 40%, 72% 66%, 79% 15%, 86% 58%, 92% 35%, 100% 60%, 100% 100%); }
+  .floor { position: absolute; left: -60%; right: -60%; top: 66.3%; height: 70%; transform-origin: top center; transform: perspective(30cqh) rotateX(62deg);
+    background:
+      repeating-linear-gradient(90deg, #ff3df0aa 0 0.35cqh, transparent 0.35cqh 9cqh),
+      repeating-linear-gradient(0deg, #ff3df0aa 0 0.35cqh, transparent 0.35cqh 9cqh), #0b0318; opacity: .7; }
+  .platform { position: absolute; left: 50%; top: 58%; width: 92cqh; height: 92cqh; transform: translateX(-50%) perspective(60cqh) rotateX(58deg); transform-origin: top center;
+    display: grid; grid-template-columns: repeat(8, 1fr); gap: 0.8cqh; }
+  .platform b { border-radius: 0.6cqh; background: var(--c); box-shadow: 0 0 2cqh var(--c), inset 0 0 0 0.5cqh #ffffff55; }
+  .platform b.gone { background: transparent; box-shadow: none; }
+  .car { position: absolute; left: 50%; top: 66%; width: 30cqh; transform: translateX(-50%); filter: drop-shadow(0 0 1.2cqh #ff3df0); }
+  .hud-scene .car { top: 70%; width: 22cqh; }
+
+  /* ---------- shared UI layout (sizes in cqh = 1% of the screen height) ---------- */
+  .ui { position: absolute; inset: 0; pointer-events: none; }
+  .ui > * { position: absolute; }
+  .screen { display: none; }
+  .screen.on { display: block; }
+  button { font: inherit; }
+
+  /* MENU layout */
+  .m-title { left: 5cqh; top: 5cqh; }
+  .m-title .logo { display: block; font-size: max(22px, 10cqh); line-height: .9; }
+  .m-title small { display: block; margin-top: 1.5cqh; font-size: max(12px, 2.6cqh); letter-spacing: .35em; }
+  .m-top-right { right: 4cqh; top: 4cqh; display: flex; gap: 1.6cqh; align-items: center; }
+  .profile { display: flex; gap: 1.2cqh; align-items: center; padding: 0.8cqh 1.6cqh 0.8cqh 0.8cqh; }
+  .avatar { width: max(28px, 6cqh); height: max(28px, 6cqh); display: grid; place-items: center; font-size: max(14px, 3cqh); }
+  .profile b { display: block; font-size: max(12px, 2.4cqh); }
+  .profile small { display: block; font-size: max(11px, 1.9cqh); opacity: .8; }
+  .icon-btn { width: max(36px, 7.5cqh); height: max(36px, 7.5cqh); display: grid; place-items: center; font-size: max(18px, 3.8cqh); cursor: pointer; pointer-events: auto; }
+  .m-left { left: 5cqh; bottom: 7cqh; display: flex; flex-direction: column; gap: 1.8cqh; width: max(200px, 44cqh); }
+  .btn-play { font-size: max(24px, 7cqh); padding: 1.8cqh 0; cursor: pointer; pointer-events: auto; }
+  .mode-card { display: flex; gap: 1.6cqh; align-items: center; padding: 1.4cqh 1.8cqh; pointer-events: auto; cursor: pointer; }
+  .mode-card b { display: block; font-size: max(13px, 2.6cqh); }
+  .mode-card b em { font-style: normal; font-size: .7em; margin-left: .6em; padding: .15em .5em; vertical-align: middle; }
+  .mode-card small { display: block; font-size: max(11px, 1.9cqh); opacity: .85; margin-top: .3cqh; line-height: 1.25; }
+  .mode-ico { flex: none; width: max(30px, 6cqh); height: max(30px, 6cqh); display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+  .mode-ico i { border-radius: 2px; }
+  .mode-card.soon { opacity: .75; cursor: default; }
+  .m-hint { left: 50%; bottom: 3cqh; transform: translateX(-50%); font-size: max(11px, 2cqh); white-space: nowrap; display: flex; gap: 1.2cqh; align-items: center; }
+  kbd { font: inherit; padding: .15em .5em; border-radius: .3em; }
+
+  /* HUD layout */
+  .h-lives { left: 4cqh; top: 4cqh; display: flex; gap: 1cqh; }
+  .heart { width: max(22px, 5.2cqh); height: max(22px, 5.2cqh); display: block;
+    -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M12 21.5s-7.8-4.7-10.2-9.6C.2 8.4 2.4 3.8 6.6 3.8c2.3 0 3.9 1.3 5.4 3.2 1.5-1.9 3.1-3.2 5.4-3.2 4.2 0 6.4 4.6 4.8 8.1-2.4 4.9-10.2 9.6-10.2 9.6z'/></svg>") center/contain no-repeat;
+            mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M12 21.5s-7.8-4.7-10.2-9.6C.2 8.4 2.4 3.8 6.6 3.8c2.3 0 3.9 1.3 5.4 3.2 1.5-1.9 3.1-3.2 5.4-3.2 4.2 0 6.4 4.6 4.8 8.1-2.4 4.9-10.2 9.6-10.2 9.6z'/></svg>") center/contain no-repeat; }
+  .h-call { left: 50%; top: 3cqh; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 1cqh; }
+  .h-call small { font-size: max(12px, 2.4cqh); letter-spacing: .3em; }
+  .call-row { display: flex; align-items: center; gap: 1.6cqh; }
+  .swatch { --c: #ff1744; display: flex; align-items: center; gap: 1.4cqh; font-size: max(26px, 7.5cqh); line-height: 1; padding: 1.4cqh 3.2cqh; }
+  .swatch .sym { font-size: .6em; }
+  .timer { position: relative; width: max(44px, 10cqh); height: max(44px, 10cqh); display: grid; place-items: center; font-size: max(20px, 4.6cqh); }
+  .timer svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .timer circle { fill: none; stroke-width: 7; }
+  .timer .track { opacity: .25; }
+  .timer .ring { stroke-dasharray: 264; animation: countdown 4s linear infinite; }
+  @keyframes countdown { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 264; } }
+  .h-round { position: static; margin-top: 1.2cqh; font-size: max(11px, 2cqh); letter-spacing: .25em; padding: .5cqh 1.6cqh; }
+  .h-cars { right: 13cqh; top: 4cqh; text-align: right; }
+  .h-cars .num { font-size: max(22px, 6cqh); line-height: 1; }
+  .h-cars .num span { font-size: .55em; opacity: .7; }
+  .h-cars small { display: block; font-size: max(11px, 1.9cqh); letter-spacing: .2em; margin-top: .4cqh; }
+  .pips { display: flex; gap: .6cqh; justify-content: flex-end; margin-top: .8cqh; }
+  .pips i { width: max(7px, 1.5cqh); height: max(7px, 1.5cqh); border-radius: 50%; }
+  .h-pause { right: 4cqh; top: 4cqh; }
+  .h-notice { left: 50%; bottom: 6cqh; transform: translateX(-50%); font-size: max(12px, 2.4cqh); padding: 1cqh 2.4cqh; white-space: nowrap; }
+
+  /* LIVES-LEFT moment */
+  .ll { inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2cqh; }
+  .ll-hearts { display: flex; gap: 2cqh; }
+  .ll-hearts .heart { width: max(44px, 12cqh); height: max(44px, 12cqh); }
+  .ll-big { font-size: max(34px, 11cqh); line-height: 1; }
+  .ll small { font-size: max(12px, 2.6cqh); letter-spacing: .2em; }
+  .dim { position: absolute; inset: 0; }
+
+  /* GAME OVER / results layout: podium left, standings + stats + buttons right */
+  .over-scene .car { display: none; }
+  .go-title { left: 4cqh; width: 74cqh; top: 4cqh; text-align: center; }
+  .go-title .big { display: block; font-size: max(28px, 9cqh); line-height: 1; }
+  .go-title small { display: block; margin-top: 1.4cqh; font-size: max(11px, 2.2cqh); letter-spacing: .3em; }
+  .podium { left: 4cqh; width: 74cqh; bottom: 6cqh; height: 62cqh; display: flex; align-items: flex-end; justify-content: center; gap: 1.2cqh; }
+  .pod { width: 22cqh; display: flex; flex-direction: column; align-items: center; }
+  .pod .pname { display: flex; gap: .8cqh; align-items: center; font-size: max(11px, 2.3cqh); white-space: nowrap; max-width: 100%; margin-bottom: .8cqh; }
+  .pod svg { width: 18cqh; display: block; margin-bottom: -.4cqh; position: relative; z-index: 1; }
+  .pod.p1 svg { width: 21cqh; }
+  .pod .step { width: 100%; display: grid; place-items: start center; padding-top: 1.4cqh; font-size: max(20px, 6cqh); line-height: 1; }
+  .pod.p1 .step { height: 24cqh; --m: #ffd54a; } .pod.p2 .step { height: 17cqh; --m: #d6deff; } .pod.p3 .step { height: 12cqh; --m: #ff9a52; }
+  .go-right { right: 4cqh; top: 4cqh; bottom: 4cqh; width: 92cqh; display: flex; flex-direction: column; gap: 2.2cqh; }
+  .go-right > * { position: relative; }
+  .table { padding: 1.2cqh 1.4cqh; }
+  .trow { display: grid; grid-template-columns: 5cqh 1fr 11cqh 13cqh 14cqh; align-items: center; gap: 1cqh; height: max(19px, 5.3cqh); padding: 0 1cqh; font-size: max(11px, 2.4cqh); border-radius: .6cqh; }
+  .trow.head { height: max(15px, 3.4cqh); font-size: max(9px, 1.7cqh); letter-spacing: .15em; }
+  .trow .pos { font-size: 1.15em; }
+  .trow .who { display: flex; align-items: center; gap: 1cqh; min-width: 0; }
+  .trow .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trow .c { text-align: center; }
+  .trow .lv { display: flex; gap: .4cqh; justify-content: center; }
+  .trow .lv .heart { width: max(10px, 2.2cqh); height: max(10px, 2.2cqh); }
+  .cchip { flex: none; width: max(14px, 3.4cqh); height: max(9px, 2cqh); border-radius: .5cqh; background: var(--c); }
+  .tag { flex: none; font-size: .62em; padding: .12em .45em; border-radius: .3em; letter-spacing: .08em; }
+  .go-stats { display: flex; gap: 1.2cqh; }
+  .stat { flex: 1; padding: 1.2cqh 1cqh; text-align: center; position: relative; }
+  .stat b { display: block; font-size: max(16px, 4.4cqh); line-height: 1; }
+  .stat small { display: block; font-size: max(9px, 1.7cqh); letter-spacing: .12em; margin-top: .6cqh; }
+  .stat .best { position: absolute; top: -1.4cqh; left: 50%; translate: -50% 0; font-size: max(8px, 1.5cqh); padding: .2em .55em; white-space: nowrap; }
+  .go-btns { display: flex; gap: 1.6cqh; margin-top: auto; }
+  .go-btns .btn-play { flex: 2; font-size: max(18px, 5cqh); padding: 1.4cqh 0; }
+  .go-btns .btn-play kbd { font-size: .4em; vertical-align: middle; margin-left: .8em; }
+  .btn-2 { flex: 1; font-size: max(14px, 3.4cqh); cursor: pointer; pointer-events: auto; }
+  .confetti { inset: 0; overflow: hidden; }
+  .confetti i { position: absolute; top: -4cqh; width: 1.2cqh; height: 2cqh; background: var(--c); animation: fall var(--t) linear var(--d) infinite; }
+  @keyframes fall { to { translate: var(--x) 110cqh; rotate: 720deg; } }
+  .play .rise { animation: rise .6s cubic-bezier(.2, 1.3, .3, 1) both; }
+  @keyframes rise { from { opacity: 0; translate: 0 14cqh; } to { opacity: 1; translate: 0 0; } }
+
+
+  /* ---------- MOBILE CONTROLS (sized in CSS px: touch targets have a physical minimum) ---------- */
+  .ctl { inset: 0; }
+  .ctl > * { position: absolute; }
+  .tb { display: grid; place-items: center; border-radius: 50%; }
+  .tb svg { width: 44%; height: 44%; }
+  .zone { left: 0; bottom: 0; width: 40%; height: 68%; border-radius: 0 3cqh 0 0; }
+  .stick { width: 128px; height: 128px; border-radius: 50%; }
+  .knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; translate: 30px 0; }
+  .thumb { position: absolute; left: 50%; top: 50%; width: 58px; height: 74px; margin: -30px 0 0 2px; border-radius: 50% 50% 45% 45%; background: #ffffff22; border: 1.5px dashed #ffffff66; translate: 30px 0; rotate: 18deg; }
+  .hint { font-size: 11px; letter-spacing: .14em; padding: 3px 8px; border-radius: 99px; white-space: nowrap; translate: -50% 0; }
+  .zone-hint { left: 20%; bottom: 52%; }
+
+  .neon .tb, .neon .stick { background: #0d042473; border: 2px solid #3df5ffb3; box-shadow: 0 0 12px #3df5ff55, inset 0 0 10px #3df5ff22; color: #fff; }
+  .neon .tb svg { filter: drop-shadow(0 0 4px #3df5ff); }
+  .neon .tb.down { background: #3df5ff55; box-shadow: 0 0 22px #3df5ff; scale: .94; }
+  .neon .knob { background: #3df5ffcc; box-shadow: 0 0 16px #3df5ff; }
+  .neon .zone { border: 1.5px dashed #3df5ff55; background: #3df5ff0a; }
+  .neon .hint { background: #0d0424cc; color: var(--cyan); border: 1px solid #3df5ff88; font-family: "Rajdhani", sans-serif; font-weight: 700; }
+
+  .juicy .tb, .juicy .stick { background: #ffffffb8; color: var(--ink); box-shadow: 0 5px 0 #1a0f3a66; }
+  .juicy .tb.down { translate: 0 4px; box-shadow: 0 1px 0 #1a0f3a66; background: var(--yellow); }
+  .juicy .stick { background: #ffffff55; box-shadow: inset 0 0 0 4px #ffffffaa; }
+  .juicy .knob { background: #fff; box-shadow: 0 4px 0 #1a0f3a88; }
+  .juicy .zone { border: 2px dashed #ffffff77; background: #ffffff0d; }
+  .juicy .hint { background: #fff; color: var(--ink); box-shadow: 0 3px 0 #1a0f3a88; font-family: "Lilita One", sans-serif; letter-spacing: .06em; }
+
+  /* ---------- juice: entrance animations (replayed on every switch) ---------- */
+  .play .pop { animation: pop .55s cubic-bezier(.2, 1.6, .4, 1) both; }
+  .play .slam { animation: slam .6s cubic-bezier(.2, 1.4, .3, 1) both; }
+  .play .slide { animation: slide .5s cubic-bezier(.2, 1.2, .3, 1) both; }
+  .play .d1 { animation-delay: .08s; } .play .d2 { animation-delay: .16s; } .play .d3 { animation-delay: .24s; } .play .d4 { animation-delay: .32s; }
+  @keyframes pop { from { opacity: 0; scale: .6; } to { opacity: 1; scale: 1; } }
+  @keyframes slam { 0% { opacity: 0; scale: 2.2; } 60% { opacity: 1; scale: .94; } 100% { scale: 1; } }
+  @keyframes slide { from { opacity: 0; translate: -6cqh 0; } to { opacity: 1; translate: 0 0; } }
+  .heart.breaking { animation: breakheart 1.2s ease-in .5s both; }
+  @keyframes breakheart { 0% { scale: 1; opacity: 1; } 15% { scale: 1.25; } 30% { rotate: -12deg; } 45% { rotate: 10deg; } 100% { scale: .4; opacity: .15; translate: 0 4cqh; rotate: 25deg; } }
+  .timer.urgent .num { animation: beat 1s ease-in-out infinite; }
+  @keyframes beat { 0%, 100% { scale: 1; } 20% { scale: 1.25; } }
+
+  /* =========================================================
+     STYLE A: NEON (follows the synthwave night theme)
+     ========================================================= */
+  .neon { --pink: #ff3df0; --cyan: #3df5ff; --yellow: #ffe500; font-family: "Rajdhani", sans-serif; font-weight: 700; color: #f6eaff; }
+  .neon .logo, .neon .btn-play, .neon .swatch, .neon .ll-big, .neon .h-cars .num, .neon .timer { font-family: "Audiowide", sans-serif; font-weight: 400; }
+  .neon .logo { color: #ffd6fb; text-shadow: 0 0 1.5cqh var(--pink), 0 0 5cqh #b03dff; }
+  .neon .logo span { color: var(--cyan); text-shadow: 0 0 1.5cqh var(--cyan); }
+  .neon .m-title small { color: var(--cyan); text-shadow: 0 0 1cqh var(--cyan); }
+  .neon .panel { background: #0d0424b3; border: max(1.5px, .3cqh) solid var(--pink); box-shadow: 0 0 1.6cqh #ff3df077, inset 0 0 1.2cqh #ff3df033; border-radius: .8cqh; }
+  .neon .avatar { border-radius: 50%; background: linear-gradient(135deg, var(--pink), #6a3dff); color: #fff; }
+  .neon .icon-btn { color: var(--cyan); text-shadow: 0 0 1cqh var(--cyan); }
+  .neon .btn-play { border: 0; color: #12021f; background: var(--yellow); border-radius: .8cqh; box-shadow: 0 0 3cqh #ffe500aa, 0 0 0 .4cqh #12021f, 0 0 0 .8cqh var(--yellow); animation: neonpulse 2s ease-in-out infinite; }
+  @keyframes neonpulse { 50% { box-shadow: 0 0 6cqh #ffe500, 0 0 0 .4cqh #12021f, 0 0 0 .8cqh var(--yellow); } }
+  .neon .mode-card.active { border-color: var(--cyan); box-shadow: 0 0 1.6cqh #3df5ff88, inset 0 0 1.2cqh #3df5ff33; }
+  .neon .mode-card b em { color: #12021f; background: var(--pink); border-radius: .3em; }
+  .neon kbd { border: 1px solid var(--cyan); color: var(--cyan); box-shadow: 0 0 .8cqh #3df5ff66; }
+  .neon .m-hint { color: #e6d6ff; text-shadow: 0 0 1cqh #000; }
+  .neon .heart { background: #ff2d6f; filter: drop-shadow(0 0 1cqh #ff2d6f); }
+  .neon .heart.lost { background: #ffffff30; filter: none; }
+  .neon .h-call small { color: #fff; text-shadow: 0 0 1cqh #000; }
+  .neon .swatch { color: #fff; background: #0d0424cc; border: .5cqh solid var(--c); border-radius: 1cqh; box-shadow: 0 0 3cqh var(--c), inset 0 0 2.5cqh var(--c); text-shadow: 0 0 2cqh var(--c); }
+  .neon .timer { color: #fff; text-shadow: 0 0 1.2cqh var(--cyan); }
+  .neon .timer .track, .neon .timer .ring { stroke: var(--cyan); }
+  .neon .timer .ring { filter: drop-shadow(0 0 4px var(--cyan)); }
+  .neon .h-round { color: var(--cyan); }
+  .neon .h-cars .num { color: #fff; text-shadow: 0 0 1.5cqh var(--pink); }
+  .neon .h-cars small { color: var(--pink); }
+  .neon .pips i { background: var(--pink); box-shadow: 0 0 .8cqh var(--pink); }
+  .neon .pips i.out { background: #ffffff25; box-shadow: none; }
+  .neon .h-notice { color: var(--yellow); }
+  .neon .ll-big { color: #fff; text-shadow: 0 0 2cqh #ff2d6f, 0 0 6cqh #ff2d6f; }
+  .neon .ll small { color: var(--cyan); }
+  .neon .dim { background: radial-gradient(#00000033, #0d0424cc); }
+  .neon .go-title .big, .neon .pod .step, .neon .stat b, .neon .btn-2, .neon .trow .pos { font-family: "Audiowide", sans-serif; font-weight: 400; }
+  .neon .go-title .big { color: #fff; text-shadow: 0 0 2cqh var(--pink), 0 0 6cqh #b03dff; }
+  .neon .win .go-title .big { color: #fff6c8; text-shadow: 0 0 2cqh #ffd54a, 0 0 6cqh #ff9a3d; }
+  .neon .go-title small { color: var(--cyan); text-shadow: 0 0 1cqh var(--cyan); }
+  .neon .pod .pname { color: #fff; text-shadow: 0 0 1cqh #000; }
+  .neon .pod svg { filter: drop-shadow(0 0 1.2cqh var(--c)); }
+  .neon .pod .step { color: var(--m); text-shadow: 0 0 1.5cqh var(--m); background: linear-gradient(#0d0424ee, #0d042499); border: .35cqh solid var(--m); border-bottom: 0; border-radius: .8cqh .8cqh 0 0; box-shadow: 0 0 2.2cqh var(--m), inset 0 0 2cqh #ffffff14; }
+  .neon .trow.head { color: var(--cyan); }
+  .neon .trow:not(.head) { border-bottom: 1px solid #ffffff10; }
+  .neon .trow.me { background: #3df5ff22; box-shadow: inset 0 0 0 .25cqh var(--cyan); }
+  .neon .cchip { box-shadow: 0 0 1cqh var(--c); }
+  .neon .tag { border: 1px solid #ffffff55; color: #cbb8ff; }
+  .neon .tag.you { background: var(--cyan); color: #12021f; border-color: var(--cyan); }
+  .neon .stat b { color: #fff; text-shadow: 0 0 1.2cqh var(--pink); }
+  .neon .stat small { color: var(--cyan); }
+  .neon .stat .best { background: var(--yellow); color: #12021f; border-radius: .3em; box-shadow: 0 0 1.2cqh #ffe500; }
+  .neon .go-btns .btn-play kbd { border-color: #12021f; color: #12021f; box-shadow: none; }
+  .neon #over .dim { background: radial-gradient(#0d042455, #0d0424e6); }
+  .neon .btn-2 { background: #0d0424b3; color: var(--cyan); border: .3cqh solid var(--cyan); border-radius: .8cqh; box-shadow: 0 0 1.4cqh #3df5ff66; }
+
+  /* =========================================================
+     STYLE B: JUICY (minimal + bouncy, Rocket League / Fall Guys feel)
+     ========================================================= */
+  .juicy { --ink: #1a0f3a; --yellow: #ffd400; font-family: "Nunito", sans-serif; font-weight: 900; color: #fff; }
+  .juicy .logo, .juicy .btn-play, .juicy .swatch, .juicy .ll-big, .juicy .h-cars .num, .juicy .timer, .juicy .mode-card b { font-family: "Lilita One", sans-serif; font-weight: 400; letter-spacing: .02em; }
+  .juicy .logo { color: #fff; -webkit-text-stroke: .5cqh var(--ink); paint-order: stroke fill; text-shadow: 0 .9cqh 0 var(--ink); transform: rotate(-3deg); transform-origin: left; }
+  .juicy .logo span { color: var(--yellow); }
+  .juicy .m-title small { color: var(--yellow); text-shadow: 0 .4cqh 0 var(--ink); }
+  .juicy .panel { background: #ffffff; color: var(--ink); border-radius: 1.6cqh; box-shadow: 0 .7cqh 0 #00000055; }
+  .juicy .avatar { border-radius: 1cqh; background: #ff4f9a; color: #fff; }
+  .juicy .icon-btn { color: var(--ink); }
+  .juicy .btn-play { border: 0; color: var(--ink); background: var(--yellow); border-radius: 1.8cqh; transform: skewX(-8deg); box-shadow: 0 1.1cqh 0 #c99a00, 0 1.8cqh 2cqh #00000055; transition: transform .12s; }
+  .juicy .btn-play:hover { transform: skewX(-8deg) scale(1.05) rotate(-1deg); }
+  .juicy .btn-play:active { transform: skewX(-8deg) translateY(.8cqh); box-shadow: 0 .3cqh 0 #c99a00; }
+  .juicy .mode-card { transform: skewX(-8deg); }
+  .juicy .mode-card > * { transform: skewX(8deg); }
+  .juicy .mode-card.active { outline: .6cqh solid var(--yellow); }
+  .juicy .mode-card b em { color: #fff; background: #ff4f9a; border-radius: .4em; }
+  .juicy kbd { background: #fff; color: var(--ink); box-shadow: 0 .4cqh 0 #00000066; }
+  .juicy .m-hint { color: #fff; text-shadow: 0 .3cqh 0 var(--ink); }
+  .juicy .heart { background: #ff3b6b; filter: drop-shadow(0 .5cqh 0 var(--ink)); }
+  .juicy .heart.lost { background: #ffffff40; filter: drop-shadow(0 .5cqh 0 #00000055); }
+  .juicy .h-call small { color: #fff; text-shadow: 0 .3cqh 0 var(--ink); }
+  .juicy .swatch { color: #fff; background: var(--c); border-radius: 1.8cqh; transform: skewX(-8deg) rotate(-2deg); -webkit-text-stroke: .35cqh var(--ink); paint-order: stroke fill;
+    box-shadow: 0 0 0 .6cqh #fff, 0 1.2cqh 0 .6cqh var(--ink); }
+  .juicy .timer { color: #fff; -webkit-text-stroke: .3cqh var(--ink); paint-order: stroke fill; background: var(--ink); border-radius: 50%; }
+  .juicy .timer .track { stroke: #fff; }
+  .juicy .timer .ring { stroke: var(--yellow); }
+  .juicy .h-round { color: var(--ink); background: #fff; border-radius: 99px; }
+  .juicy .h-cars .num { color: #fff; -webkit-text-stroke: .4cqh var(--ink); paint-order: stroke fill; text-shadow: 0 .6cqh 0 var(--ink); }
+  .juicy .h-cars small { color: #fff; text-shadow: 0 .3cqh 0 var(--ink); }
+  .juicy .pips i { background: var(--yellow); box-shadow: 0 .3cqh 0 var(--ink); }
+  .juicy .pips i.out { background: #ffffff40; }
+  .juicy .h-notice { color: var(--ink); }
+  .juicy .ll-big { color: #fff; -webkit-text-stroke: .7cqh var(--ink); paint-order: stroke fill; text-shadow: 0 1.2cqh 0 var(--ink); transform: rotate(-3deg); }
+  .juicy .ll small { color: #fff; text-shadow: 0 .3cqh 0 var(--ink); }
+  .juicy .dim { background: radial-gradient(#ff3b6b22, #1a0f3acc); }
+  .juicy .go-title .big, .juicy .pod .step, .juicy .stat b, .juicy .btn-2, .juicy .trow .pos, .juicy .pod .pname { font-family: "Lilita One", sans-serif; font-weight: 400; letter-spacing: .02em; }
+  .juicy .go-title .big { color: #fff; -webkit-text-stroke: .6cqh var(--ink); paint-order: stroke fill; text-shadow: 0 1.1cqh 0 var(--ink); transform: rotate(-3deg); }
+  .juicy .win .go-title .big { color: var(--yellow); }
+  .juicy .go-title small { color: #fff; text-shadow: 0 .3cqh 0 var(--ink); }
+  .juicy .pod .pname { color: #fff; -webkit-text-stroke: .25cqh var(--ink); paint-order: stroke fill; text-shadow: 0 .4cqh 0 var(--ink); }
+  .juicy .pod svg { filter: drop-shadow(0 .8cqh 0 #1a0f3a88); }
+  .juicy .pod .step { color: var(--ink); background: var(--m); border-radius: 1.6cqh 1.6cqh 0 0; box-shadow: inset 0 -1.2cqh 0 #00000022, 0 0 0 .5cqh var(--ink); }
+  .juicy .trow.head { color: #7a6fb0; }
+  .juicy .trow:not(.head):nth-child(odd) { background: #f3f0ff; }
+  .juicy .trow.me { background: var(--yellow) !important; box-shadow: 0 .4cqh 0 #c99a00; }
+  .juicy .cchip { box-shadow: 0 0 0 .3cqh var(--ink); }
+  .juicy .tag { background: var(--ink); color: #fff; }
+  .juicy .tag.you { background: #ff4f9a; }
+  .juicy .stat b { color: var(--ink); }
+  .juicy .stat small { color: #7a6fb0; }
+  .juicy .stat .best { background: #ff4f9a; color: #fff; border-radius: .5em; box-shadow: 0 .3cqh 0 var(--ink); }
+  .juicy .pod .tag { background: #fff; color: var(--ink); -webkit-text-stroke: 0; text-shadow: none; }
+  .juicy #over .dim { background: radial-gradient(#1a0f3a44, #1a0f3ad9); }
+  .juicy .btn-2 { background: #fff; color: var(--ink); border: 0; border-radius: 1.8cqh; transform: skewX(-8deg); box-shadow: 0 1.1cqh 0 #b9b2d6, 0 1.8cqh 2cqh #00000055; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <div class="grp" id="g-style"><span>Style</span><button data-v="neon" class="on">A · Neon</button><button data-v="juicy">B · Juicy</button></div>
+    <div class="grp" id="g-screen"><span>Screen</span><button data-v="menu" class="on">Main menu</button><button data-v="hud">In-game HUD</button><button data-v="lives">Lives-left moment</button><button data-v="over-win">Game over (win)</button><button data-v="over-4th">Game over (4th)</button><button data-v="mob-a">Mobile A</button><button data-v="mob-b">Mobile B</button></div>
+    <div class="grp" id="g-size"><span>Size</span><button data-v="1920x1080" class="on">1920×1080</button><button data-v="800x450">800×450 (phone)</button><button data-v="915x412">915×412 (20:9 phone)</button></div>
+    <div class="grp" id="g-steer"><span>Steer</span><button data-v="joystick" class="on">Joystick</button><button data-v="arrows">Arrows</button></div>
+    <div class="grp" id="g-hints"><span>Hints</span><button data-v="on" class="on">On</button><button data-v="off">Off</button></div>
+    <div class="note">Mockup only · 1920 view is scaled down to fit · 800×450 is shown at real size</div>
+  </div>
+
+  <div class="stage">
+    <div class="frame neon play" id="frame">
+      <!-- stand-in scene -->
+      <div class="scene" id="scene">
+        <div class="stars"></div><div class="sun"></div><div class="mtns"><i></i></div><div class="floor"></div>
+        <div class="platform" id="platform"></div>
+        <svg class="car" viewBox="0 0 200 112"><path d="M34 60 L54 24 Q58 17 68 17 L132 17 Q142 17 146 24 L166 60 Z" fill="#2a1250" stroke="#ff3df0" stroke-width="3"/><path d="M60 56 L72 27 L128 27 L140 56 Z" fill="#7fe8ff" opacity=".35"/><rect x="25" y="88" width="30" height="20" rx="4" fill="#07030f"/><rect x="145" y="88" width="30" height="20" rx="4" fill="#07030f"/><rect x="14" y="58" width="172" height="36" rx="10" fill="#3a1a6e" stroke="#ff3df0" stroke-width="3"/><rect x="22" y="66" width="44" height="9" rx="4" fill="#ff2d55"/><rect x="134" y="66" width="44" height="9" rx="4" fill="#ff2d55"/><rect x="82" y="72" width="36" height="12" rx="2" fill="#12062a" stroke="#3df5ff" stroke-width="1.5"/></svg>
+      </div>
+
+      <!-- MAIN MENU (the player can drive the car in the world behind it) -->
+      <div class="ui screen on" data-screen="menu">
+        <div class="m-title slide"><span class="logo">NEO<span>-</span>RIDER</span><small>COLOR TILES</small></div>
+        <div class="m-top-right pop d1">
+          <div class="profile panel"><div class="avatar">G</div><div><b>Guest_4821</b><small>Log in</small></div></div>
+          <button class="icon-btn panel" title="Settings">⚙</button>
+        </div>
+        <div class="m-left">
+          <button class="btn-play pop d2">PLAY</button>
+          <div class="mode-card panel active slide d3">
+            <div class="mode-ico"><i style="background:#ff1744"></i><i style="background:#3d7bff"></i><i style="background:#39ff14"></i><i style="background:#fff200"></i></div>
+            <div><b>COLOR TILES</b><small>Reach the called color. Last car standing wins.</small></div>
+          </div>
+          <div class="mode-card panel soon slide d4">
+            <div class="mode-ico"><i style="background:#b025ff"></i><i style="background:#3df5ff"></i><i style="background:#3df5ff"></i><i style="background:#b025ff"></i></div>
+            <div><b>BLUR<em>COMING SOON</em></b><small>Power-up car combat on a giant glass arena.</small></div>
+          </div>
+        </div>
+        <div class="m-hint pop d4"><kbd>W A S D</kbd> drive <kbd>SHIFT</kbd> jump <kbd>SPACE</kbd> drift · take a spin!</div>
+      </div>
+
+      <!-- IN-GAME HUD -->
+      <div class="ui screen" data-screen="hud">
+        <div class="h-lives pop"><i class="heart"></i><i class="heart"></i><i class="heart lost"></i></div>
+        <div class="h-call">
+          <small class="pop">GET TO</small>
+          <div class="call-row">
+            <div class="swatch slam" style="--c:#ff1744"><span class="sym">▲</span>RED</div>
+            <div class="timer urgent pop d2"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="ring" cx="50" cy="50" r="42"/></svg><span class="num">3</span></div>
+          </div>
+          <div class="h-round panel pop d3">ROUND 4</div>
+        </div>
+        <div class="h-cars pop d1"><div class="num">5<span>/8</span></div><small>CARS LEFT</small>
+          <div class="pips"><i></i><i></i><i></i><i></i><i></i><i class="out"></i><i class="out"></i><i class="out"></i></div></div>
+        <button class="icon-btn panel h-pause pop d1" title="Pause">II</button>
+        <div class="h-notice panel pop d4">Outer ring falls after this round</div>
+      </div>
+
+      <!-- LIVES-LEFT MOMENT (after falling) -->
+      <div class="ui screen" data-screen="lives">
+        <div class="dim"></div>
+        <div class="h-lives"><i class="heart"></i><i class="heart"></i><i class="heart lost"></i></div>
+        <div class="ll">
+          <div class="ll-hearts pop"><i class="heart"></i><i class="heart"></i><i class="heart breaking"></i></div>
+          <div class="ll-big slam d2">2 LIVES LEFT</div>
+          <small class="pop d4">RESPAWNING NEXT ROUND</small>
+        </div>
+      </div>
+
+      <!-- GAME OVER / RESULTS (filled by buildOver() below) -->
+      <div class="ui screen" data-screen="over" id="over"></div>
+
+      <!-- MOBILE CONTROLS (shown over the HUD; filled by buildControls() below) -->
+      <div class="ui screen ctl" data-screen="mob" id="ctl"></div>
+    </div>
+  </div>
+
+<script>
+  const PALETTE = ["#ff1744", "#3d7bff", "#39ff14", "#fff200", "#b025ff", "#ff6a00"];
+  const frame = document.getElementById("frame");
+  const platform = document.getElementById("platform");
+  const state = { style: "neon", screen: "menu", size: "1920x1080", steer: "joystick", hints: "on" };
+
+  // Tiles for the HUD scenes: some already gone, as mid-match
+  for (let i = 0; i < 64; i++) {
+    const b = document.createElement("b");
+    b.style.setProperty("--c", PALETTE[(i * 7 + (i >> 3) * 3) % PALETTE.length]);
+    const r = i >> 3, c = i & 7;
+    if (r === 0 || c === 0 || c === 7) b.className = "gone"; // outer ring already fallen
+    platform.appendChild(b);
+  }
+
+  // ---------- game over screen (two example results) ----------
+  const CARS = {
+    you:   { name: "Guest_4821", c: "#ff3df0", you: true },
+    panda: { name: "PixelPanda", c: "#3df5ff" },
+    nova:  { name: "Nova",       c: "#39ff14", bot: true },
+    fox:   { name: "NeonFox",    c: "#b025ff" },
+    drift: { name: "Drift",      c: "#ffb000", bot: true },
+    zoom:  { name: "Zoomer99",   c: "#00e0a0" },
+    bolt:  { name: "Bolt",       c: "#ff4040", bot: true },
+    comet: { name: "Comet",      c: "#4d7cff", bot: true },
+  };
+  // [car, rounds survived, lives left, out in round (0 = winner)]
+  const RESULTS = {
+    win: { order: [["you", 9, 2, 0], ["panda", 8, 0, 9], ["nova", 7, 0, 8], ["fox", 6, 0, 7], ["drift", 5, 0, 6], ["zoom", 3, 0, 4], ["bolt", 2, 0, 3], ["comet", 1, 0, 2]],
+           title: "VICTORY!", sub: "LAST CAR STANDING · 9 ROUNDS",
+           stats: [["9", "ROUNDS", "NEW BEST"], ["3", "CLOSE CALLS"], ["41", "JUMPS"], ["1", "FALLS"]] },
+    "4th": { order: [["panda", 9, 1, 0], ["nova", 8, 0, 9], ["fox", 7, 0, 8], ["you", 6, 0, 7], ["drift", 5, 0, 6], ["zoom", 3, 0, 4], ["bolt", 2, 0, 3], ["comet", 1, 0, 2]],
+           title: "4TH PLACE", sub: "OUT IN ROUND 7 · PIXELPANDA WINS",
+           stats: [["6", "ROUNDS"], ["1", "CLOSE CALLS"], ["27", "JUMPS"], ["3", "FALLS"]] },
+  };
+  const ORD = ["1ST", "2ND", "3RD", "4TH", "5TH", "6TH", "7TH", "8TH"];
+
+  function carSvg(c, stroke) {
+    return `<svg viewBox="0 0 200 112" style="--c:${c}"><path d="M34 60 L54 24 Q58 17 68 17 L132 17 Q142 17 146 24 L166 60 Z" fill="${c}" stroke="${stroke}" stroke-width="5"/><path d="M60 56 L72 27 L128 27 L140 56 Z" fill="#0a0420" opacity=".6"/><rect x="25" y="88" width="30" height="20" rx="4" fill="#07030f"/><rect x="145" y="88" width="30" height="20" rx="4" fill="#07030f"/><rect x="14" y="58" width="172" height="36" rx="10" fill="${c}" stroke="${stroke}" stroke-width="5"/><rect x="22" y="66" width="44" height="9" rx="4" fill="#ff2d55" stroke="#0a0420" stroke-width="2"/><rect x="134" y="66" width="44" height="9" rx="4" fill="#ff2d55" stroke="#0a0420" stroke-width="2"/><rect x="82" y="70" width="36" height="13" rx="2" fill="#0a0420"/></svg>`;
+  }
+  const tags = (car) => (car.bot ? `<em class="tag">BOT</em>` : "") + (car.you ? `<em class="tag you">YOU</em>` : "");
+
+  function buildOver(kind) {
+    const R = RESULTS[kind];
+    const stroke = state.style === "juicy" ? "#1a0f3a" : "#ffffff";
+    const el = document.getElementById("over");
+    el.classList.toggle("win", kind === "win");
+    let confetti = "";
+    if (kind === "win") {
+      for (let i = 0; i < 46; i++) {
+        confetti += `<i style="left:${(i * 37) % 100}%;--c:${PALETTE[i % PALETTE.length]};--t:${2.4 + (i % 5) * .4}s;--d:${-(i % 9) * .35}s;--x:${((i % 7) - 3) * 4}cqh"></i>`;
+      }
+    }
+    const pod = [1, 0, 2].map((i) => {
+      const [id] = R.order[i];
+      const car = CARS[id];
+      return `<div class="pod p${i + 1} rise d${i === 0 ? 2 : i === 1 ? 1 : 3}">
+        <div class="pname">${car.name}${tags(car)}</div>${carSvg(car.c, stroke)}
+        <div class="step">${i + 1}</div></div>`;
+    }).join("");
+    const rows = R.order.map(([id, rounds, lives, out], i) => {
+      const car = CARS[id];
+      const hearts = lives ? [0, 1, 2].map((h) => `<i class="heart${h < lives ? "" : " lost"}"></i>`).join("") : "–";
+      return `<div class="trow slide${car.you ? " me" : ""}" style="animation-delay:${.25 + i * .06}s">
+        <span class="pos">${i + 1}</span>
+        <span class="who"><i class="cchip" style="--c:${car.c}"></i><span>${car.name}</span>${tags(car)}</span>
+        <span class="c">${rounds}</span><span class="lv">${hearts}</span>
+        <span class="c">${out ? "OUT R" + out : "WINNER"}</span></div>`;
+    }).join("");
+    const stats = R.stats.map(([n, label, best], i) =>
+      `<div class="stat panel pop" style="animation-delay:${.8 + i * .08}s">${best ? `<em class="best">${best}</em>` : ""}<b>${n}</b><small>${label}</small></div>`).join("");
+    el.innerHTML = `<div class="dim"></div>
+      ${confetti ? `<div class="confetti">${confetti}</div>` : ""}
+      <div class="go-title slam"><span class="big">${R.title}</span><small>${R.sub}</small></div>
+      <div class="podium">${pod}</div>
+      <div class="go-right">
+        <div class="table panel slide d1">
+          <div class="trow head"><span>#</span><span>PLAYER</span><span class="c">ROUNDS</span><span class="c">LIVES</span><span class="c">RESULT</span></div>
+          ${rows}
+        </div>
+        <div class="go-stats">${stats}</div>
+        <div class="go-btns pop" style="animation-delay:1.1s"><button class="btn-2">MENU</button><button class="btn-play">PLAY AGAIN<kbd>ENTER</kbd></button></div>
+      </div>`;
+  }
+
+
+  // ---------- mobile controls (layout A = manual pedals, B = drive while the stick is held) ----------
+  const ICON = {
+    gas:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10 7h4M10 11h4M10 15h4"/></svg>',
+    brake: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3.5" y="7" width="17" height="11" rx="2.5"/><path d="M8 10.5v4M12 10.5v4M16 10.5v4"/></svg>',
+    jump:  '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 L4.5 11.5 H9.3 V17 H14.7 V11.5 H19.5 Z"/><rect x="5" y="19.5" width="14" height="2.4" rx="1.2"/></svg>',
+    drift: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 19.5 C4.5 11 9.5 7 18 7"/><path d="M14.5 3.5 L18.5 7 L14.5 10.5"/><path d="M8.5 20.5h3M13.5 20.5h3" opacity=".7"/></svg>',
+    left:  '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 4 L6 12 L16 20 Z"/></svg>',
+    right: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 4 L18 12 L8 20 Z"/></svg>',
+  };
+  // [icon, right px, bottom px, size px, hint, pressed]
+  const LAYOUTS = {
+    a: [["gas", 22, 22, 92, "GAS", true], ["brake", 128, 18, 72, "BRAKE"], ["drift", 112, 112, 68, "DRIFT"], ["jump", 24, 150, 80, "JUMP"]],
+    b: [["jump", 22, 22, 92, "JUMP"], ["drift", 128, 18, 76, "DRIFT", true], ["brake", 34, 152, 66, "BRAKE · REVERSE"]],
+  };
+
+  function buildControls(kind) {
+    const el = document.getElementById("ctl");
+    const hints = state.hints === "on";
+    let h = "";
+    if (state.steer === "joystick") {
+      h += `<div class="zone"></div>`;
+      if (hints) h += `<div class="hint zone-hint">${kind === "b" ? "TOUCH ANYWHERE HERE · HOLD TO DRIVE" : "TOUCH ANYWHERE HERE TO STEER"}</div>`;
+      h += `<div class="stick" style="left:48px;bottom:34px"><div class="knob"></div><div class="thumb"></div></div>`;
+    } else {
+      h += `<div class="tb" style="left:22px;bottom:22px;width:84px;height:84px">${ICON.left}</div>`;
+      h += `<div class="tb down" style="left:120px;bottom:22px;width:84px;height:84px">${ICON.right}</div>`;
+      if (hints) h += `<div class="hint" style="left:113px;bottom:116px">STEER</div>`;
+    }
+    for (const [icon, r, b, size, label, down] of LAYOUTS[kind]) {
+      h += `<div class="tb${down ? " down" : ""}" style="right:${r}px;bottom:${b}px;width:${size}px;height:${size}px">${ICON[icon]}</div>`;
+      if (hints) h += `<div class="hint" style="right:${r + size / 2}px;bottom:${b + size + 6}px;translate:50% 0">${label}</div>`;
+    }
+    el.innerHTML = h;
+  }
+
+  function fit() {
+    const [w, h] = state.size.split("x").map(Number);
+    frame.style.width = w + "px";
+    frame.style.height = h + "px";
+    const s = Math.min(1, (innerWidth - 32) / w, (innerHeight - 56 - 32) / h);
+    frame.style.transform = `scale(${s})`;
+  }
+
+  function render() {
+    frame.classList.remove("neon", "juicy", "play");
+    frame.classList.add(state.style);
+    const [screen, kind] = state.screen.split("-");
+    if (screen === "over") buildOver(kind);
+    if (screen === "mob") {
+      buildControls(kind);
+      if (state.size === "1920x1080") { // controls are sized for phones: jump to a phone size
+        state.size = "800x450";
+        for (const b of document.getElementById("g-size").querySelectorAll("button")) b.classList.toggle("on", b.dataset.v === "800x450");
+      }
+    }
+    for (const el of frame.querySelectorAll(".screen")) {
+      const ds = el.dataset.screen;
+      el.classList.toggle("on", ds === screen || (screen === "mob" && ds === "hud"));
+    }
+    document.getElementById("scene").classList.toggle("hud-scene", state.screen !== "menu");
+    document.getElementById("scene").classList.toggle("over-scene", screen === "over");
+    platform.style.display = state.screen === "menu" ? "none" : "grid";
+    void frame.offsetWidth; // restart the entrance animations
+    frame.classList.add("play");
+    fit();
+  }
+
+  for (const [id, key] of [["g-style", "style"], ["g-screen", "screen"], ["g-size", "size"], ["g-steer", "steer"], ["g-hints", "hints"]]) {
+    const g = document.getElementById(id);
+    g.addEventListener("click", (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      for (const b of g.querySelectorAll("button")) b.classList.toggle("on", b === btn);
+      state[key] = btn.dataset.v;
+      render();
+    });
+  }
+  addEventListener("resize", fit);
+  // Optional URL params, e.g. ?style=juicy&screen=hud&size=800x450
+  const q = new URLSearchParams(location.search);
+  for (const [id, key] of [["g-style", "style"], ["g-screen", "screen"], ["g-size", "size"], ["g-steer", "steer"], ["g-hints", "hints"]]) {
+    const v = q.get(key);
+    if (!v) continue;
+    state[key] = v;
+    for (const b of document.getElementById(id).querySelectorAll("button")) b.classList.toggle("on", b.dataset.v === v);
+  }
+  render();
+</script>
+</body>
+</html>

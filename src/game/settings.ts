@@ -77,6 +77,41 @@ export interface BlurSettings {
   blurDamage: number; // multiplier on all power-up damage
   blurKnock: number; // multiplier on all power-up knock-backs
   blurPickupSize: number; // size of the pickup cards (and how close you must drive to take one)
+  // Cyberpunk 7 boost (docs/mechanics/08_c7_powerups.md)
+  c7BoostPeak: number; // peak speed as a multiple of top speed
+  c7BoostBurst: number; // s of hard push
+  c7BoostAccel: number; // m/s^2 of the push
+  c7BoostFade: number; // s for the extra speed to ease back to normal
+  // Cyberpunk 7 darts (power-up panel)
+  c7DartShots: number; // darts per card (one per press)
+  c7DartGap: number; // s before the next dart can be fired
+  c7DartSpeed: number; // m/s of the dart (plus the shooter's speed)
+  c7DartRange: number; // m a dart flies before it is gone
+  c7DartSize: number; // x the plain dart model (0.18 x 0.18 x 1.3 m); looks only, the hit area doesn't change
+  c7DartAim: number;
+  c7TwinTurns: number; // twin tails look: turns of the spiral along the tails
+  c7TwinRoll: number; // twin tails look: turns per second the spiral rolls
+  c7TwinSpread: number; // twin tails look: m from the flight line to each tail
+  c7TwinHead: number; // twin tails look: share of the length that stays one single head before splitting // 0 = fired along the car's nose, 1 = along the way the car is travelling
+  c7DartSlow: number; // 0..1: share of its forward speed a hit car loses
+  c7DartShiver: number; // s the hit car shivers (every hit)
+  c7DartKnock: number; // m/s a side hit knocks the car sideways
+  c7DartSpin: number; // rad/s the car spins at when a hit spins it out
+  c7DartSpinTime: number; // s a spin-out lasts (no control, little grip)
+  c7DartStack: number; // s: a second hit within this time always spins the car out
+  c7DartFastSpin: number; // x top speed: above this a side hit spins the car out instead of knocking it
+  // Cyberpunk 7 test targets (until bots are added)
+  c7Dummies: number; // parked cars
+  c7Drivers: number; // cars slowly driving around, never attacking
+  c7DriverSpeed: number; // share of top speed they cruise at
+  // Look of the pickup cards (live; each Blur theme keeps its own)
+  blurCardFloat: number; // m from the floor to the card's middle, at card size 1
+  blurCardWidth: number; // width stretch (1 = the art's own shape)
+  blurCardTall: number; // height stretch, up and down (1 = the art's own shape)
+  blurCardBright: number; // brightness (above 1 glows more with bloom)
+  blurCardOpacity: number; // 0 = invisible .. 1 = solid
+  blurCardBob: number; // m up and down
+  blurCardSway: number; // how much it rocks side to side (1 = default)
 }
 
 // Pick-one settings. The panel builds a drop-down from each list.
@@ -92,6 +127,10 @@ export const CHOICES = {
   fallenCamera: ["orbit", "watch a car"], // you fell and wait for the next round to respawn
   eliminatedCamera: ["watch a car", "orbit"], // you are out of lives
   blurShape: ["square", "bowl"], // Blur mode platform: the flat square, or a round bowl with a flat track around the edge
+  // Dev server only: "test images" swaps the pickup cards for local reference images in dev-art/ (git-ignored, never shipped)
+  blurCardArt: ["ours", "test images"],
+  // Cyberpunk 7: how a dart looks in flight (to compare; c7Darts.ts)
+  c7DartLook: ["tracer", "twin tails", "shard", "chevron", "dashes", "shard + tracer"],
 } as const;
 export type ChoiceKey = keyof typeof CHOICES;
 
@@ -118,6 +157,7 @@ export interface CameraSettings {
 export interface BlurToggles {
   blurClearPlatform: boolean; // Blur mode: clear platform (outline only) instead of the tinted glass
   blurShape: (typeof CHOICES.blurShape)[number];
+  blurCardArt: (typeof CHOICES.blurCardArt)[number];
   // The Blur platform values of the other themes (each theme keeps its own; see THEME_KEYS and switchTheme)
   blurThemeSaves: Record<string, Partial<GameSettings>>;
 }
@@ -126,6 +166,8 @@ export interface GameSettings extends BlurToggles, RoundSettings, PlatformSettin
   showTimer: boolean; // show the countdown number on screen
   collisions: boolean; // cars bump into each other (off = they drive through each other)
   slowMo: boolean; // slow motion for a moment when the car you watch falls off an edge
+  c7DartLook: (typeof CHOICES.c7DartLook)[number];
+  c7DartCamAim: boolean; // cyberpunk 7: your darts fly where the camera looks (off = along the car, c7DartAim)
   knockOffCars: boolean; // a car tumbling off an edge can hit and shove cars that are still driving (off = it passes through them)
 }
 
@@ -175,6 +217,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   blurOutlinePulse: 0.15,
   blurSurfaceHaze: 0,
   blurShape: "square",
+  blurCardArt: "ours",
   blurThemeSaves: {},
   blurBowlTrack: 24,
   blurBowlDepth: 14,
@@ -186,10 +229,43 @@ export const DEFAULT_SETTINGS: GameSettings = {
   blurDamage: 1,
   blurKnock: 1,
   blurPickupSize: 1,
+  c7BoostPeak: 1.5,
+  c7BoostBurst: 0.35,
+  c7BoostAccel: 120,
+  c7BoostFade: 1.5,
+  c7DartShots: 3,
+  c7DartGap: 0.15,
+  c7DartSpeed: 75,
+  c7DartRange: 90,
+  c7DartSize: 2.3,
+  c7DartAim: 1,
+  c7TwinTurns: 1.5,
+  c7TwinRoll: 1.5,
+  c7TwinSpread: 0.35,
+  c7TwinHead: 0.3,
+  c7DartSlow: 0.3,
+  c7DartShiver: 0.4,
+  c7DartKnock: 8,
+  c7DartSpin: 9,
+  c7DartSpinTime: 0.9,
+  c7DartStack: 1.5,
+  c7DartFastSpin: 0.6,
+  c7Dummies: 2,
+  c7Drivers: 2,
+  c7DriverSpeed: 0.35,
+  blurCardFloat: 3,
+  blurCardWidth: 1,
+  blurCardTall: 1,
+  blurCardBright: 1,
+  blurCardOpacity: 1,
+  blurCardBob: 0.22,
+  blurCardSway: 1,
   showTimer: true,
   collisions: false,
   knockOffCars: true,
   slowMo: true,
+  c7DartCamAim: false,
+  c7DartLook: "twin tails",
   theme: "candy",
   timeOfDay: "day",
   tilePalette: "themed",
@@ -262,6 +338,37 @@ export const SETTING_LIMITS: Record<NumberSettingKey, { min: number; max: number
   blurDamage: { min: 0, max: 3 },
   blurKnock: { min: 0, max: 3 },
   blurPickupSize: { min: 0.4, max: 3 },
+  c7BoostPeak: { min: 1, max: 3 },
+  c7BoostBurst: { min: 0.05, max: 2 },
+  c7BoostAccel: { min: 10, max: 400 },
+  c7BoostFade: { min: 0.1, max: 5 },
+  c7DartShots: { min: 1, max: 8 },
+  c7DartGap: { min: 0, max: 1 },
+  c7DartSpeed: { min: 20, max: 200 },
+  c7DartRange: { min: 10, max: 300 },
+  c7DartSize: { min: 0.5, max: 5 },
+  c7DartAim: { min: 0, max: 1 },
+  c7TwinTurns: { min: 0, max: 5 },
+  c7TwinRoll: { min: 0, max: 6 },
+  c7TwinSpread: { min: 0, max: 1.5 },
+  c7TwinHead: { min: 0, max: 0.8 },
+  c7DartSlow: { min: 0, max: 1 },
+  c7DartShiver: { min: 0, max: 2 },
+  c7DartKnock: { min: 0, max: 30 },
+  c7DartSpin: { min: 0, max: 25 },
+  c7DartSpinTime: { min: 0.1, max: 3 },
+  c7DartStack: { min: 0, max: 5 },
+  c7DartFastSpin: { min: 0, max: 1.5 },
+  c7Dummies: { min: 0, max: 6 },
+  c7Drivers: { min: 0, max: 6 },
+  c7DriverSpeed: { min: 0.1, max: 1 },
+  blurCardFloat: { min: 0.5, max: 12 },
+  blurCardWidth: { min: 0.4, max: 2.5 },
+  blurCardTall: { min: 0.4, max: 2.5 },
+  blurCardBright: { min: 0.2, max: 4 },
+  blurCardOpacity: { min: 0, max: 1 },
+  blurCardBob: { min: 0, max: 2 },
+  blurCardSway: { min: 0, max: 4 },
 };
 
 // How long the player has to reach a target tile in a given round (1 = the first round)
@@ -315,6 +422,7 @@ export function loadSettings() {
     if (typeof saved.collisions === "boolean") settings.collisions = saved.collisions;
     if (typeof saved.knockOffCars === "boolean") settings.knockOffCars = saved.knockOffCars;
     if (typeof saved.slowMo === "boolean") settings.slowMo = saved.slowMo;
+    if (typeof saved.c7DartCamAim === "boolean") settings.c7DartCamAim = saved.c7DartCamAim;
     if (typeof saved.blurClearPlatform === "boolean") settings.blurClearPlatform = saved.blurClearPlatform;
     if (saved.blurThemeSaves && typeof saved.blurThemeSaves === "object") settings.blurThemeSaves = saved.blurThemeSaves;
     settings.blurOutlineColor = Math.round(settings.blurOutlineColor);    if (typeof saved.shadows === "boolean") settings.shadows = saved.shadows;
@@ -344,6 +452,7 @@ export const THEME_KEYS = [
   "blurSpawnRadius", "blurRespawnDelay", "blurBotSpeed",
   "blurClearPlatform", "blurOutlineColor", "blurOutlineBrightness", "blurOutlineWidth", "blurOutlineGlow",
   "blurOutlineGlowStrength", "blurOutlinePulse", "blurSurfaceHaze", "blurBowlGuides",
+  "blurPickupSize", "blurCardFloat", "blurCardWidth", "blurCardTall", "blurCardBright", "blurCardOpacity", "blurCardBob", "blurCardSway",
 ] as const satisfies readonly (keyof GameSettings)[];
 
 // Other code with per-theme values (the visual panel's glass look) listens here

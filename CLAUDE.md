@@ -30,6 +30,8 @@ Build order: single-player prototype first, then multiplayer.
    Audio: built (not yet tuned by ear), all synthesized with Web Audio, no files: `src/audio/` (`audio.ts` mixer, `sfx.ts`, `carAudio.ts` engine hum, `music.ts` synthwave loop that builds with the match, `audioUi.ts` mute button/M key/volume sliders in the pause menu); design doc `docs/mechanics/05_audio.md`.
 5. Multiplayer (Colyseus)
 
+**Release track (from 2026-12-07):** Color Tiles release on **CrazyGames** (Poki closed to new developers), only once complete. Task list, status and research: `docs/release/README.md`. Multiplayer is parked until just before release (research saved in `docs/release/01_*`, `02_*`).
+
 Side track: **Blur mode** (branch `blur-mode`), picked from a mode selector on the main menu. Step 1 built: one huge glass platform between the mountains, same driving/mechanics/effects, no tiles or rounds (`src/game/mode.ts`, `src/render/glassArena.ts`, `const BLUR` in `main.ts`; doc `docs/mechanics/06_blur_mode.md`). Bowl platform built (Settings: Platform shape = square / bowl; `TileGrid.bowl`, `src/game/ground.ts`). Step 2 built: power-up combat (8 power-ups, health/wrecks, points, 3:00 timed match, bots use power-ups; `src/game/combat.ts`, `src/render/combatFx.ts`, `src/ui/blurHud.ts`; doc `docs/mechanics/07_blur_combat.md`). Next: playtest and tune (platform size vs. how often cars meet, damage, pickup count).
 
 ### Setup steps

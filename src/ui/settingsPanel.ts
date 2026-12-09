@@ -100,7 +100,18 @@ const COMBAT_FIELDS: Field[] = [
   { key: "blurPickupRespawn", label: "Pickup comes back after", step: 0.5, unit: "s" },
   { key: "blurDamage", label: "Damage multiplier", step: 0.1, unit: "x" },
   { key: "blurKnock", label: "Knock-back multiplier", step: 0.1, unit: "x" },
-  { key: "blurPickupSize", label: "Pickup card size", step: 0.1, unit: "x" },
+  { key: "blurPickupSize", label: "Pickup card size (also how close to take it)", step: 0.1, unit: "x" },
+];
+// Cyberpunk 7 boost (only shown in cyberpunk 7). Live.
+// Look of the pickup cards: live, saved per Blur theme
+const CARD_FIELDS: Field[] = [
+  { key: "blurCardFloat", label: "Card height above the floor", step: 0.25, unit: "m" },
+  { key: "blurCardWidth", label: "Card width stretch (side to side)", step: 0.05, unit: "x" },
+  { key: "blurCardTall", label: "Card height stretch (up and down)", step: 0.05, unit: "x" },
+  { key: "blurCardBright", label: "Card brightness", step: 0.1, unit: "x" },
+  { key: "blurCardOpacity", label: "Card opacity (0 clear .. 1 solid)", step: 0.05, unit: "" },
+  { key: "blurCardBob", label: "Card bob up and down", step: 0.05, unit: "m" },
+  { key: "blurCardSway", label: "Card sway", step: 0.1, unit: "x" },
 ];
 // Bowl platform sizes (Platform shape = bowl). Rebuild the platform and restart.
 const BOWL_FIELDS: Field[] = [
@@ -140,6 +151,8 @@ export class SettingsPanel {
   private shadowsBox!: HTMLInputElement;
   // Blur: rows hidden while the cyberpunk 7 theme is picked (it has no combat and no bots)
   private combatRows: Element[] = [];
+  // Blur: rows only shown while cyberpunk 7 is picked (its own power-ups)
+  private c7Rows: Element[] = [];
 
   // Runs `build` and remembers the rows it added, so they can be hidden for cyberpunk 7
   private combatOnly(build: () => void) {
@@ -178,13 +191,23 @@ export class SettingsPanel {
       for (const f of BLUR_FIELDS) this.addField(f, f.key === "blurSize");
       for (const f of BOWL_FIELDS) this.addField(f, true);
       this.addOutline();
-      this.combatOnly(() => {
-        const combatTitle = document.createElement("div");
-        combatTitle.innerHTML = `<div class="sp-sep"></div><h3>Power-ups</h3>
-          <p class="sp-note">E fire, R fire back, Q next slot. Pause menu: Restart to start a new match.</p>`;
-        this.panel.appendChild(combatTitle);
-        for (const f of COMBAT_FIELDS) this.addField(f, false);
-      });
+      const combatTitle = document.createElement("div");
+      combatTitle.innerHTML = `<div class="sp-sep"></div><h3>Power-ups</h3>
+        <p class="sp-note">E fire, R fire back, Q next slot. Pause menu: Restart to start a new match.</p>`;
+      this.panel.appendChild(combatTitle);
+      // Cyberpunk 7 (power-ups step 1) only has the pickups: the fight settings are hidden there
+      const pickupKeys = ["blurPickupCount", "blurPickupRespawn", "blurPickupSize"];
+      for (const f of COMBAT_FIELDS) {
+        if (pickupKeys.includes(f.key)) this.addField(f, false);
+        else this.combatOnly(() => this.addField(f, false));
+      }
+      const cardTitle = document.createElement("div");
+      cardTitle.innerHTML = `<div class="sp-sep"></div><h3>Pickup cards</h3>
+        <p class="sp-note">How the cards look. Apply right away; each theme keeps its own.</p>`;
+      this.panel.appendChild(cardTitle);
+      for (const f of CARD_FIELDS) this.addField(f, false);
+      // Dev server only: try local reference images on the cards (dev-art/, git-ignored, never shipped)
+      if (import.meta.env.DEV) this.addSelect("blurCardArt", "Pickup card art (dev only)", false);
     } else this.addTimers();
 
     const lookTitle = document.createElement("div");
@@ -539,5 +562,6 @@ export class SettingsPanel {
     for (const [key, select] of this.selects) select.value = settings[key];
     const plain = settings.theme === "newblur"; // cyberpunk 7: no power-ups, no bots
     for (const row of this.combatRows) (row as HTMLElement).style.display = plain ? "none" : "";
+    for (const row of this.c7Rows) (row as HTMLElement).style.display = plain ? "" : "none";
   }
 }

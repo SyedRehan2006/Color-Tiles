@@ -1,5 +1,6 @@
 import { MAX_HEALTH, MAX_SLOTS, POWERS, type Fighter } from "../game/combat";
-import { cardImage } from "../render/powerCards";
+import { cardImage, testArt } from "../render/powerCards";
+import { settings } from "../game/settings";
 
 // The Blur mode HUD (plain HTML over the canvas): timer + your points and place (top), leaderboard (right),
 // health bar and the three power-up slots (bottom), a feed of points, and the results table at the end.
@@ -27,11 +28,20 @@ const STYLE = `
 .bh-slots { display: flex; gap: 10px; }
 .bh-slot { width: 72px; height: 90px; border-radius: 14px; background: rgba(14, 8, 34, 0.45); border: 2px dashed rgba(255,255,255,0.18);
   display: flex; align-items: center; justify-content: center; transition: transform 0.12s; }
-.bh-slot img { width: 100%; height: 100%; display: block; }
+.bh-slot { position: relative; }
+.bh-slot img { width: 100%; height: 100%; display: block; object-fit: contain; }
+/* Cyberpunk 7 darts: how many are left on the card */
+.bh-ammo { position: absolute; right: -6px; bottom: -6px; min-width: 22px; height: 22px; border-radius: 11px; padding: 0 5px; box-sizing: border-box;
+  background: rgba(10, 6, 24, 0.85); border: 1px solid var(--c, #fff); color: #fff; font: 700 13px/20px system-ui, sans-serif; text-align: center; }
 .bh-slot.full { border: 0; background: none; }
 .bh-slot.sel { transform: translateY(-8px) scale(1.12); filter: drop-shadow(0 0 12px var(--c)); }
 .bh-slot.new { animation: bh-new 0.35s ease-out; }
 @keyframes bh-new { 0% { transform: scale(1.5); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+/* Cyberpunk 7: you fired a dart (the card's picture and its count pop) */
+.bh-slot.pop img { animation: bh-pop 0.22s ease-out; }
+.bh-slot.pop .bh-ammo { animation: bh-ammo-pop 0.28s ease-out; }
+@keyframes bh-pop { 0% { transform: scale(1.18); filter: brightness(2); } 100% { transform: scale(1); filter: none; } }
+@keyframes bh-ammo-pop { 0% { transform: scale(1.7); background: #fff; color: #000; } 100% { transform: scale(1); } }
 .bh-keys { font-size: 13px; opacity: 0.75; letter-spacing: 1px; }
 .bh-keys kbd { display: inline-block; min-width: 18px; padding: 1px 5px; margin: 0 2px; border-radius: 4px; background: rgba(255,255,255,0.18); font: inherit; font-weight: 800; }
 .bh-feed { position: absolute; top: 96px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; }
@@ -53,6 +63,11 @@ const STYLE = `
 .bh-results button { margin-top: 10px; padding: 14px 40px; font-size: 22px; font-weight: 800; border: 0; cursor: pointer; background: #ffe500; color: #1a1030;
   box-shadow: 0 0 24px rgba(255, 229, 0, 0.45); }
 .bh-results small { opacity: 0.7; }
+/* Cyberpunk 7, power-ups step 1: only the slots (no timer, points, leaderboard, health or feed) */
+.bh.slots-only .bh-top, .bh.slots-only .bh-board, .bh.slots-only .bh-health, .bh.slots-only .bh-feed,
+.bh.slots-only .bh-warn, .bh.slots-only .bh-fire { display: none; }
+.bh .bh-next { display: none; }
+.bh.slots-only .bh-next { display: inline; }
 `;
 
 const hex = (c: number) => "#" + c.toString(16).padStart(6, "0");
@@ -90,7 +105,7 @@ export class BlurHud {
       <div class="bh-bottom">
         <div class="bh-health"><i></i></div>
         <div class="bh-slots"></div>
-        <div class="bh-keys"><kbd>E</kbd> fire &nbsp; <kbd>R</kbd> fire back &nbsp; <kbd>Q</kbd> next</div>
+        <div class="bh-keys"><span class="bh-fire"><kbd>E</kbd> fire &nbsp; <kbd>R</kbd> fire back &nbsp; <kbd>Q</kbd> next</span><span class="bh-next"><kbd>E</kbd> use &nbsp; <kbd>Q</kbd> next</span></div>
       </div>
       <div class="bh-results"></div>`;
     document.body.appendChild(this.root);
@@ -114,6 +129,10 @@ export class BlurHud {
   }
 
   // Once per frame
+  // Cyberpunk 7: darts left on the darts card in use (-1 = no counts shown). Set by main.ts each frame.
+  dartsLeft = -1;
+  dartPop = false; // set by main.ts for one frame when you fire a dart (and the effect is on)
+
   update(secondsLeft: number, me: Fighter, ranking: Fighter[]) {
     const s = Math.max(0, Math.ceil(secondsLeft));
     const t = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -150,9 +169,11 @@ export class BlurHud {
       this.healthBar.style.width = `${(me.health / MAX_HEALTH) * 100}%`;
       this.health.classList.toggle("low", me.health < 35);
     }
-    const slk = `${me.slots.join(",")}|${me.sel}`;
+    const slk = `${me.slots.join(",")}|${me.sel}|${testArt()}|${this.dartsLeft}|${settings.c7DartShots}`;
     if (slk !== this.key.slots) {
       this.key.slots = slk;
+      // The darts card in use (the one the count left belongs to): the selected one, else the first
+      const inUse = me.slots[me.sel] === "darts" ? me.sel : me.slots.indexOf("darts");
       this.slots.forEach((el, i) => {
         const k = me.slots[i];
         el.classList.toggle("sel", k !== undefined && i === me.sel);
@@ -164,14 +185,36 @@ export class BlurHud {
           return;
         }
         el.style.setProperty("--c", hex(POWERS[k].color));
-        if (el.dataset.kind !== k) {
-          el.dataset.kind = k;
+        const art = `${k}|${testArt()}`;
+        if (el.dataset.kind !== art) {
+          el.dataset.kind = art;
           el.innerHTML = `<img src="${cardImage(k)}" alt="${POWERS[k].name}">`;
           el.classList.remove("new");
           void el.offsetWidth; // restart the pop-in animation
           el.classList.add("new");
         }
+        // Darts: the count left on the card in use, the full count on any other darts card
+        let badge = el.querySelector<HTMLElement>(".bh-ammo");
+        if (k === "darts" && this.dartsLeft >= 0) {
+          if (!badge) {
+            badge = document.createElement("span");
+            badge.className = "bh-ammo";
+            el.appendChild(badge);
+          }
+          badge.textContent = String(i === inUse ? this.dartsLeft : settings.c7DartShots);
+        } else badge?.remove();
       });
+    }
+    if (this.dartPop) {
+      // Pop the darts card in use (gone already if that was its last dart)
+      this.dartPop = false;
+      const i = me.slots[me.sel] === "darts" ? me.sel : me.slots.indexOf("darts");
+      const el = this.slots[i];
+      if (el) {
+        el.classList.remove("pop");
+        void el.offsetWidth; // restart the animation
+        el.classList.add("pop");
+      }
     }
   }
 
@@ -212,7 +255,12 @@ export class BlurHud {
     this.results.classList.remove("show");
   }
 
-  // Off = the whole combat HUD is hidden (cyberpunk 7 has no combat)
+  // On = only the power-up slots show (cyberpunk 7, power-ups step 1)
+  setSlotsOnly(on: boolean) {
+    this.root.classList.toggle("slots-only", on);
+  }
+
+  // Off = the whole combat HUD is hidden
   setVisible(on: boolean) {
     this.root.style.display = on ? "" : "none";
   }

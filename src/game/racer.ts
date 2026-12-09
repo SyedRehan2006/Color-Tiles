@@ -7,6 +7,8 @@ import { disposeCarMesh, makeCarMesh, type CarShape } from "../render/carModels"
 import type { ThemeId } from "../render/theme";
 import { settings } from "./settings";
 
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+
 // Mirror across the tile top (y = 0), for the reflection in the cyberpunk 5 glass
 const MIRROR = new THREE.Matrix4().makeScale(1, -1, 1);
 
@@ -88,6 +90,12 @@ export class Racer {
   private flipLength = 1;
   private flipDir = 1; // +1 or -1: which way it rolls
   private flipQuat = new THREE.Quaternion();
+  // Set by the cyberpunk 7 darts effects (c7Darts.ts): the body kicks back and tips, looks only
+  recoilBack = 0; // m toward the car's back
+  recoilPitch = 0; // radians, nose up
+  private recoilQuat = new THREE.Quaternion();
+  private recoilV = new THREE.Vector3();
+  private recoilPivot = new THREE.Vector3();
   private flipAxis = new THREE.Vector3(0, 0, 1);
 
   // A dim upside-down copy under the glass (cyberpunk 5). Hidden unless switched on and over solid tiles.
@@ -503,6 +511,15 @@ export class Racer {
       const eased = k * k * (3 - 2 * k);
       this.flipQuat.setFromAxisAngle(this.flipAxis, eased * Math.PI * 2 * this.flipDir);
       this.mesh.quaternion.multiply(this.flipQuat);
+    }
+    if (this.recoilBack !== 0 || this.recoilPitch !== 0) {
+      // Tips around the bottom of the rear wheels (nose up), so the back doesn't sink into the floor
+      this.recoilPivot.set(0, -0.25 * this.scale, this.halfLength * 0.8);
+      this.recoilQuat.setFromAxisAngle(X_AXIS, this.recoilPitch);
+      this.recoilV.copy(this.recoilPivot).sub(this.recoilPivot.clone().applyQuaternion(this.recoilQuat));
+      this.recoilV.z += this.recoilBack; // the car's back is +Z
+      this.mesh.position.add(this.recoilV.applyQuaternion(this.mesh.quaternion));
+      this.mesh.quaternion.multiply(this.recoilQuat);
     }
     // The reflection only shows while the car is resting over solid tiles (not while falling or over a gap)
     const floor = this.grid.heightAt(this.x, this.z);

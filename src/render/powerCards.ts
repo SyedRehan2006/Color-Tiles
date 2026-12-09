@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { POWERS, type PowerKind } from "../game/combat";
+import { settings } from "../game/settings";
 
 // The power-up cards: a glowing, see-through rounded card in the power-up's color with a bold white symbol
 // and its name. Drawn once per kind on a canvas (no image files), then used both as the 3D pickup in the
@@ -235,8 +236,26 @@ function canvasOf(kind: PowerKind) {
   return c;
 }
 
+// Dev server only: local reference images instead of our cards, to compare looks (Settings, Power-ups,
+// "Pickup card art"). They live in dev-art/powerups/ (git-ignored) and are never in a build: in the Poki
+// and production builds import.meta.env.DEV is false, so this is always off there.
+export const testArt = () => import.meta.env.DEV && settings.blurCardArt === "test images";
+const TEST_ASPECT = 150 / 113;
+const testUrl = (kind: PowerKind) => `${import.meta.env.BASE_URL}dev-art/powerups/${kind}.webp`;
+const testTextures = new Map<PowerKind, THREE.Texture>();
+
 // The card as a texture for the 3D pickup
 export function cardTexture(kind: PowerKind) {
+  if (testArt()) {
+    let t = testTextures.get(kind);
+    if (!t) {
+      t = new THREE.TextureLoader().load(testUrl(kind));
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+      testTextures.set(kind, t);
+    }
+    return t;
+  }
   let t = textures.get(kind);
   if (!t) {
     t = new THREE.CanvasTexture(canvasOf(kind));
@@ -249,6 +268,7 @@ export function cardTexture(kind: PowerKind) {
 
 // The card as an image URL for the HUD
 export function cardImage(kind: PowerKind) {
+  if (testArt()) return testUrl(kind);
   let u = urls.get(kind);
   if (!u) {
     u = canvasOf(kind).toDataURL();
@@ -257,5 +277,47 @@ export function cardImage(kind: PowerKind) {
   return u;
 }
 
+// The color of the card as it looks: the average of its colored pixels (the white symbol, grey and see-through
+// parts are left out). Read from the card art in use, so effects match whatever art the card has.
+// Until a test image has loaded, the power-up's own color is used.
+const artColors = new Map<string, number>();
+export function cardColor(kind: PowerKind): number {
+  const key = `${kind}|${testArt()}`;
+  const known = artColors.get(key);
+  if (known !== undefined) return known;
+  const img = testArt() ? (cardTexture(kind).image as HTMLImageElement | undefined) : canvasOf(kind);
+  if (!img || !(img instanceof HTMLCanvasElement || (img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0))) {
+    return POWERS[kind].color;
+  }
+  const c = averageColor(img) ?? POWERS[kind].color;
+  artColors.set(key, c);
+  return c;
+}
+
+function averageColor(img: HTMLCanvasElement | HTMLImageElement): number | null {
+  const S = 64;
+  const c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d", { willReadFrequently: true })!;
+  g.drawImage(img, 0, 0, S, S);
+  const d = g.getImageData(0, 0, S, S).data;
+  let r = 0, gr = 0, b = 0, w = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3] / 255;
+    const mx = Math.max(d[i], d[i + 1], d[i + 2]);
+    const mn = Math.min(d[i], d[i + 1], d[i + 2]);
+    const sat = mx > 0 ? (mx - mn) / mx : 0; // 0 = white/grey, 1 = pure color
+    const weight = a * sat * sat;
+    r += d[i] * weight;
+    gr += d[i + 1] * weight;
+    b += d[i + 2] * weight;
+    w += weight;
+  }
+  if (w < 1) return null; // no colored pixels at all
+  return (Math.round(r / w) << 16) | (Math.round(gr / w) << 8) | Math.round(b / w);
+}
+
 // Width / height of a card
 export const CARD_ASPECT = W / H;
+// Width / height of the card art in use right now
+export const cardAspect = () => (testArt() ? TEST_ASPECT : CARD_ASPECT);

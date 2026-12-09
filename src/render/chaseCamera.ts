@@ -160,7 +160,7 @@ export class ChaseCamera {
 
     // Camera spot on a sphere around the car: distance/height give the default radius and elevation,
     // the mouse adds yaw/pitch offsets and a zoom factor.
-    const radius = Math.hypot(p.distance, p.height) * this.zoom * (1 + p.tumbleZoom * tb);
+    const radius = Math.hypot(p.distance + this.extraDistance, p.height) * this.zoom * (1 + p.tumbleZoom * tb);
     const elevation = Math.min(1.45, Math.max(0.15, Math.atan2(p.height, p.distance) + this.orbitPitch));
     const camYaw = this.heading + this.orbitYaw;
     const horiz = radius * Math.cos(elevation);
@@ -170,7 +170,17 @@ export class ChaseCamera {
 
     if (this.position.lengthSq() === 0) {
       this.position.set(desiredX, desiredY, desiredZ);
+      this.lastTarget.copy(targetPos);
     }
+    // Fixed distance (cyberpunk 7): the camera is first carried along with the car's movement, so the smoothing
+    // below no longer lags behind by about speed / positionFollow (the old pull-away at speed). Turns, bumps and
+    // jumps stay smoothed. Any pull-back at speed then comes only from extraDistance.
+    if (this.carryWithCar) {
+      this.position.x += targetPos.x - this.lastTarget.x;
+      this.position.y += targetPos.y - this.lastTarget.y;
+      this.position.z += targetPos.z - this.lastTarget.z;
+    }
+    this.lastTarget.copy(targetPos);
     const k = 1 - Math.exp(-p.positionFollow * (1 - 0.4 * tb) * dt); // a little floatier while tumbling
     this.position.x += (desiredX - this.position.x) * k;
     this.position.y += (desiredY - this.position.y) * k;
@@ -195,6 +205,7 @@ export class ChaseCamera {
     // Cinematic extras (set by main.ts from the speed effects; zero = off). They only change what is drawn,
     // never the smoothed camera position above.
     if (this.roll !== 0) this.camera.rotateZ(this.roll);
+    if (this.pushBack !== 0) this.camera.translateZ(this.pushBack); // pushed straight back along the view
     const impact = this.trauma * this.trauma * p.tumbleShake; // squared: strong at first, dies away quickly
     if (impact > 0.001) {
       this.camera.position.x += (Math.random() - 0.5) * impact;
@@ -211,6 +222,12 @@ export class ChaseCamera {
 
   // Extra view widening in degrees, roll in radians, shake in meters-ish (all 0 = off)
   extraFov = 0;
+  // Set every frame by main.ts (cyberpunk 7 only): carry the camera with the car (no lag from speed), and
+  // extra meters behind the car (the controlled pull-back at speed)
+  carryWithCar = false;
+  extraDistance = 0;
+  private lastTarget = new THREE.Vector3();
   roll = 0;
   shake = 0;
+  pushBack = 0; // m the camera is pushed back (cyberpunk 7 dart fired)
 }

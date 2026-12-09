@@ -68,6 +68,29 @@ export class CarController {
   drifting = false;
   slip = 0; // sideways speed before grip acts on it, m/s (for the tire effects)
   hardBraking = false; // braking from a fast speed (for the tire effects)
+  topBoost = 1; // multiplier on the top speed the car eases back to (a cyberpunk 7 boost raises it for a moment)
+
+  // Hit reactions (cyberpunk 7 darts): a spin-out (no control, little grip, the car turns on its own, fading
+  // out) and a shiver (a quick side-to-side wobble of the heading). Started by spinOut() / shiver().
+  private spinRate = 0; // rad/s at the start of the spin (+ = counterclockwise seen from above)
+  private spinLeft = 0;
+  private spinTotal = 1;
+  private shiverLeft = 0;
+  private shiverTotal = 1;
+  private clock = 0;
+  spinOut(rate: number, seconds: number) {
+    this.spinRate = rate;
+    this.spinLeft = this.spinTotal = Math.max(0.01, seconds);
+  }
+  shiver(seconds: number) {
+    this.shiverLeft = this.shiverTotal = Math.max(0.01, seconds);
+  }
+  clearHits() {
+    this.spinLeft = this.shiverLeft = 0;
+  }
+  get spinning() {
+    return this.spinLeft > 0;
+  }
 
   constructor(body: RigidBody, grid: TileGrid, params = CAR_PARAMS) {
     this.body = body;
@@ -136,6 +159,13 @@ export class CarController {
 
   update(input: DriveInput, dt: number) {
     const p = this.p;
+    this.clock += dt;
+    // Spun out: the driver has lost control while it lasts (fading back in toward the end)
+    const spin = this.spinLeft > 0 ? this.spinLeft / this.spinTotal : 0;
+    if (spin > 0) {
+      const keep = 1 - spin;
+      input = { throttle: input.throttle * keep, steer: input.steer * keep, handbrake: false, jumpPressed: false };
+    }
     const q = this.body.rotation();
     const v = this.body.linvel();
 
@@ -180,14 +210,15 @@ export class CarController {
     }
     if (this.drifting) vF *= Math.exp(-p.dragHandbrake * dt);
     // Above top speed (a boost in Blur mode): ease back down instead of holding the extra speed forever
-    if (vF > p.maxForward && this.grounded) vF -= (vF - p.maxForward) * 1.6 * dt;
+    const top = p.maxForward * this.topBoost;
+    if (vF > top && this.grounded) vF -= (vF - top) * 1.6 * dt;
     if (input.throttle >= 0) this.reverseHold = 0; // S released: the next reverse waits again
 
     this.slip = Math.abs(vL);
     this.hardBraking = input.throttle < 0 && vF > 8;
 
     // Grip: sideways speed fades. exp() keeps this the same at any frame rate.
-    const grip = !this.grounded ? p.airGrip : this.drifting ? p.gripHandbrake : p.gripNormal;
+    const grip = (!this.grounded ? p.airGrip : this.drifting ? p.gripHandbrake : p.gripNormal) * (1 - 0.85 * spin); // spinning: slides
     vL *= Math.exp(-grip * dt);
 
     // Steering eases toward the input, and is weaker at low speed. Reversing flips it.
@@ -199,7 +230,16 @@ export class CarController {
     this.yawFullAt += (fullAt - this.yawFullAt) * (1 - Math.exp(-8 * dt));
     const speedFactor = Math.min(Math.abs(vF) / this.yawFullAt, 1) * Math.sign(vF);
     const maxYaw = (this.drifting ? p.maxYawHandbrake : p.maxYaw) * (this.grounded ? 1 : p.airSteer);
-    const yawRate = -this.steer * maxYaw * speedFactor; // +steer = turn right = clockwise = negative Y
+    let yawRate = -this.steer * maxYaw * speedFactor; // +steer = turn right = clockwise = negative Y
+    // Hit reactions: the spin fades out over its time; the shiver is a fast wobble that dies down
+    if (spin > 0) {
+      yawRate += this.spinRate * spin;
+      this.spinLeft = Math.max(0, this.spinLeft - dt);
+    }
+    if (this.shiverLeft > 0) {
+      yawRate += Math.sin(this.clock * 45) * 3 * (this.shiverLeft / this.shiverTotal);
+      this.shiverLeft = Math.max(0, this.shiverLeft - dt);
+    }
 
     // Jump: Space press is remembered briefly (buffer), and the car can jump for a
     // brief moment after leaving the ground (coyote time).

@@ -12,7 +12,7 @@ Friends can play together in the same match. More modes can come later, as long 
 
 ## Platform and tech
 
-- **Target platform:** Poki comes first. Other web game platforms come later.
+- **Target platform:** ~~Poki comes first.~~ **Update 2026-12-07:** Poki is not accepting new developers, so the release goes to **CrazyGames**. The game is released only when complete, with online multiplayer and bots. Release plan and research: `docs/release/`.
 - **Engine:** Three.js. It was picked for small download size, fast loading and good AI support.
 - **Tech stack:** Vite + TypeScript + Three.js + Rapier (physics), with Colyseus added later for multiplayer. Rapier is confirmed as the car physics (decided 2026-10-26, because more game modes are planned and may need collisions or obstacles). The car is a Rapier dynamic rigid body, not a hand-written model. Details: `docs/mechanics/01_driving.md`.
 - **Build order:** single-player prototype first (driving feel, then the core tile loop, then bots). Multiplayer comes after that.
@@ -69,8 +69,12 @@ A chase camera behind the car, placed higher and further back than in a normal r
 
 - **Private rooms:** for friends, with a minimum of 3 players. This stays as originally planned. Removing the minimum was suggested but not accepted for now.
 - **Public matches:** a group of friends of any size can also join a public match and play with strangers.
-- **Bots:** fill empty spots when a player is alone, a room isn't full, or there are few public players. Bots should make human-like mistakes. Whether bots are labeled as bots is not decided.
+- **Bots:** fill empty spots when a player is alone, a room isn't full, or there are few public players. Bots should make human-like mistakes. **Bots are labeled "BOT"** (decided 2026-12-08, starting with the results screen; see `docs/release/05_game-over-leaderboard.md`).
 - **Who decides survival:** the server, never the player's browser. This keeps results fair with lag and stops cheating.
+
+## Progression and cosmetics (decided 2026-12-08)
+
+Matches give **coins and XP (a level)**. Coins buy **cosmetics only** in a garage (paint, body styles, skid/smoke colors, trails, later horns/emotes/celebrations). Nothing gives an advantage in a match. A daily bonus brings players back. It's in the first CrazyGames release (Basic Launch), mainly for retention; rewarded ads (e.g. double coins) are added on top once ads are live. Details: `docs/release/10_monetization.md`.
 
 ## Accounts and chat
 
@@ -116,4 +120,4 @@ These defaults were proposed to fill gaps in the design. None has been accepted 
 - **Stroop mode:** the text says "RED" but is written in blue. Players go by the word, not the ink color, or the other way round.
 - **Car collisions:** bumping or pushing other cars, if playtests show the game needs more interaction.
 - **Bots avoiding edges (skipped for now, revisit later, 2026-11-10):** bots drive straight at their target tile and have no idea where the platform edge is, so with the tougher edge rules (car falls below 70% on tiles, plus a pull toward the void) they tend to drive off the rim by themselves. The plan, each part separate: (1) aim at the inner part of a rim tile; (2) look ahead along the heading and limit speed so the bot can still stop before the edge; (3) recovery: when a bot leans (wheels out) it steers and throttles or reverses back toward the middle; (4) scale all of it by skill (pros careful, newbie and chaotic bots barely) so some bots still fall, and add one "Bot edge care" setting to tune it. Keep some falls: bots that never fall make the match dull. Code to change: `src/game/bot.ts` (`goTo`, `pickTarget`, `wander`).
-- **Reasons to come back:** car skins and colors, a leaderboard, and more car-focused modes.
+- **Reasons to come back:** ~~car skins and colors~~ (now planned, see Progression above), a leaderboard, and more car-focused modes.

@@ -3,7 +3,7 @@ import { TILE_COLORS } from "../game/tileGrid";
 import { neon, type NeonParams } from "../render/neonParams";
 import { LOOKS, PALETTES, isGlassTheme, isNeonTheme, type Look } from "../render/theme";
 import { WIRE_PRESETS, wire, wire5, type WireParams } from "../render/wireParams";
-import { edgefx, grade, reflection, speedfx, tirefx, type EdgeFxParams, type GradeParams, type ReflectionParams, type SpeedFxParams, type TireFxParams } from "../render/fxParams";
+import { boostfx, type BoostFxParams, dartfx, type DartFxParams, c7cam, type C7CamParams, edgefx, grade, pickupfx, reflection, speedfx, tirefx, type PickupFxParams, type EdgeFxParams, type GradeParams, type ReflectionParams, type SpeedFxParams, type TireFxParams } from "../render/fxParams";
 import { scenery, type SceneryParams } from "../render/sceneryParams";
 import { CAMERA_PARAMS } from "../render/chaseCamera";
 import { BAKED_CONFIG } from "../render/bakedConfig";
@@ -111,6 +111,10 @@ const DEFAULTS = {
   tirefx: { ...tirefx },
   edgefx: { ...edgefx },
   speedfx: { ...speedfx },
+  pickupfx: { ...pickupfx },
+  boostfx: { ...boostfx },
+  dartfx: { ...dartfx },
+  c7cam: { ...c7cam },
   camera: cameraNow(),
   glass: { ...GLASS },
 };
@@ -130,6 +134,10 @@ interface VisualConfig {
   tirefx: TireFxParams;
   edgefx: EdgeFxParams;
   speedfx: SpeedFxParams;
+  pickupfx: PickupFxParams;
+  boostfx: BoostFxParams;
+  dartfx?: DartFxParams;
+  c7cam: C7CamParams;
   camera: CameraConfig;
   glass: typeof GLASS;
 }
@@ -151,6 +159,10 @@ function currentConfig(): VisualConfig {
     tirefx: { ...tirefx },
     edgefx: { ...edgefx },
     speedfx: { ...speedfx },
+    pickupfx: { ...pickupfx },
+    boostfx: { ...boostfx },
+    dartfx: { ...dartfx },
+    c7cam: { ...c7cam },
     camera: cameraNow(),
     glass: { ...GLASS },
   };
@@ -174,6 +186,10 @@ function applyConfig(c: Partial<VisualConfig>) {
   if (c.tirefx) Object.assign(tirefx, c.tirefx);
   if (c.edgefx) Object.assign(edgefx, c.edgefx);
   if (c.speedfx) Object.assign(speedfx, c.speedfx);
+  if (c.pickupfx) Object.assign(pickupfx, c.pickupfx);
+  if (c.boostfx) Object.assign(boostfx, c.boostfx);
+  if (c.dartfx) Object.assign(dartfx, c.dartfx);
+  if (c.c7cam) Object.assign(c7cam, c.c7cam);
   if (Array.isArray(c.palette5)) c.palette5.forEach((v, i) => { if (typeof v === "number") PALETTES.cyberpunk5[i] = v; });
   if (Array.isArray(c.palette4)) c.palette4.forEach((v, i) => { if (typeof v === "number") PALETTES.cyberpunk4[i] = v; });
   if (c.camera) Object.assign(CAMERA_PARAMS, c.camera);
@@ -202,6 +218,11 @@ export function loadVisualConfig() {
   } catch {
     // Ignore a missing or damaged save
   }
+}
+
+// The power-up panel (powerPanel.ts) edits effect values that are saved with the look
+export function saveVisualConfig() {
+  save();
 }
 
 function save() {
@@ -476,6 +497,14 @@ export class VisualPanel {
     this.toggle(gEdge, "Burst when going over", () => edgefx.burst, (v) => (edgefx.burst = v));
 
     // Cyberpunk 6 only: speed effects
+    // Cyberpunk 7 only: effects when you take a pickup card (try each on and off)
+    // Cyberpunk 7 only: camera
+    const gCam7 = this.group("Camera (cyberpunk 7)");
+    this.gate(gCam7, ["newblur"]);
+    this.toggle(gCam7, "Camera pulls back at speed (off = fixed distance)", () => c7cam.pullBack, (v) => (c7cam.pullBack = v));
+    this.slider(gCam7, "Pull-back distance at top speed (m)", () => c7cam.pullDist, (v) => (c7cam.pullDist = v), 0, 20, 0.5);
+    this.slider(gCam7, "Pull-back smoothness (s)", () => c7cam.pullSmooth, (v) => (c7cam.pullSmooth = v), 0.05, 3, 0.05);
+
     const gSpeed = this.group(withC7("Speed effects (cyberpunk 6)"));
     this.gate(gSpeed, ["cyberpunk6"]);
     const sp = (label: string, k: keyof SpeedFxParams, min: number, max: number, step: number) =>
@@ -494,6 +523,7 @@ export class VisualPanel {
     this.color(gSpeed, "Line color B", () => speedfx.lineColorB, (v) => (speedfx.lineColorB = v));
     sp("Color fringing", "fringe", 0, 0.04, 0.001);
     sp("Dark corners", "vignette", 0, 1, 0.01);
+    this.toggle(gSpeed, "View widens with speed (FOV kick)", () => speedfx.fovKickOn, (v) => (speedfx.fovKickOn = v));
     sp("View widening (deg)", "fovKick", 0, 25, 0.5);
     sp("Camera lean (deg)", "roll", 0, 8, 0.1);
     sp("Shake (landing)", "shake", 0, 2, 0.05);
@@ -550,7 +580,7 @@ export class VisualPanel {
   refresh() {
     this.warn.style.display = isNeonTheme(settings.theme) || BLUR ? "none" : "block";
     const shown = settings.theme === "newblur" ? "cyberpunk6" : settings.theme; // new blur has the cyberpunk 6 groups
-    for (const g of this.gated) g.el.style.display = g.themes.includes(shown) ? "" : "none";
+    for (const g of this.gated) g.el.style.display = g.themes.includes(shown) || g.themes.includes(settings.theme) ? "" : "none";
     for (const r of this.refreshers) r();
   }
 

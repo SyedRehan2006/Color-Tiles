@@ -1,0 +1,149 @@
+# #3 UI Redesign
+
+Status: **discussing** (started 2026-12-08). No code yet.
+
+The list item covers the main menu, pause menu, in-game UI, lives, lives left and cars left. To leave no loose ends, this doc covers **every screen the finished game needs**, including the multiplayer screens (built later) and the screens CrazyGames requires.
+
+## Current UI (2026-12-08)
+
+All UI is HTML/CSS laid over the 3D canvas (DOM). Unity comparison: like UI Toolkit, where CSS works like USS.
+- `index.html` + `src/menu.ts`: the main menu. Title, mode selector (Color Tiles / Blur), Play button and a key list. It is a separate page from the game.
+- `src/ui/hud.ts`: the HUD. A "GET TO <color>" call, round number, timer, hearts, "CARS LEFT x/y", flash messages, notices, a spectate/respawn line, and the game over screen with Play Again.
+- `src/ui/menus.ts`: the pause menu (PAUSED + buttons, "II" pause button).
+- `src/audio/audioUi.ts`: the mute button, M key and volume sliders in the pause menu.
+- Dev-only panels (settings, gameplay, visual, power) stay out of the release build.
+
+## CrazyGames rules that shape the UI
+
+- Text readable at **devicePixelRatio 1** in small iframes: mobile **800×450**, desktop from 821×462.
+- **No in-game fullscreen button** (CrazyGames has its own).
+- **Escape** must not be used (it exits fullscreen).
+- Full Launch: a new player reaches gameplay **immediately, or after at most 1 click**.
+- A login button is optional and must never be the main call to action; top-right is suggested.
+- **CrazyGames usernames** must be shown in multiplayer.
+- Banners (if used) only on screens open 5+ s, such as the game over screen or the lobby, never covering game UI, at most 2 per screen.
+- A rewarded-ad button must never appear on an active gameplay screen.
+- Mobile: safe areas in the CrazyGames app, `user-select: none`, touch controls, landscape only (CrazyGames shows the rotate prompt itself).
+- No links to other games or sites (privacy policy and community links are allowed).
+
+## Screen inventory (draft)
+
+[MP] = multiplayer, built later; space is designed in now.
+
+1. **Loading screen**: the first load (SDK `loadingStart`/`loadingStop`).
+2. **Main menu**:
+   - Play (quick play)
+   - mode selection
+   - [MP] private room: create, join, invite
+   - settings
+   - player name/avatar
+   - optional login
+3. **Settings**:
+   - Graphics (Auto/Low/Medium/High)
+   - max frame rate (testing)
+   - audio volumes
+   - controls (key list, maybe rebinding, AZERTY)
+   - touch layout options
+4. **How to play / first-time onboarding**: control overlays for new players (CrazyGames guideline).
+5. [MP] **Lobby / matchmaking**: players joining, countdown, invite button, bots filling seats.
+6. **In-game HUD**:
+   - color call + timer, round
+   - **lives**, **cars left**
+   - notices
+   - pause/menu button (mobile)
+   - touch controls
+   - [MP] emote buttons and name tags above cars
+7. **Life lost / fallen / respawn**: the "lives left" moment, a respawn countdown, the spectator view.
+8. **Eliminated**: your placing, keep spectating / play again.
+9. **Pause menu**: resume, settings, how to play, leave to menu. [MP] Online, the game can't pause; this becomes a menu overlay while the match keeps running.
+10. **Game over / results + leaderboard**: designed in #4.
+11. **Garage** (added 2026-12-08, #9): cosmetics bought with coins; level + coins in the menu profile.
+12. **Popups**: [MP] connection lost / reconnecting, room full, game updated. Also an adblock notice (no pop-up; an in-game note).
+
+## Decisions (2026-12-08)
+
+1. **Who designs:** the user designs the look in **Figma** and sends images. Claude also builds a few style options as real HTML pages to compare.
+2. **Style:** two directions to try:
+   - (a) follow the game's **neon / synthwave night** theme;
+   - (b) a **Rocket League / Fall Guys** feel: minimal, juicy, not boring.
+
+   Inspiration only, no copying.
+3. **Lives:**
+   - **Lives UI** = hearts always on screen.
+   - **Lives left UI** = a big moment when you fall ("2 LIVES LEFT").
+4. **Blur mode at release:** shown in the mode selector as an **upcoming mode** with a short description. It can't be played.
+5. ~~No car selection / customisation screen for now.~~ **Changed 2026-12-08 (#9):** a **garage** with cosmetics + coins/level is in the Basic Launch build (see `10_monetization.md`). It adds a Garage screen to the inventory. Languages: see below.
+
+## Languages
+
+- English is required. CrazyGames publishes no list of preferred languages or audience countries. After launch, the Developer Dashboard shows players by country.
+- Our game has little text, and its core (colors) needs no reading, as long as the color call shows the **color itself** and not only the word.
+- **Plan (proposed):**
+  - Put all UI text in one string table from the start, so translations are cheap later.
+  - Prefer icons and short words.
+  - Pick languages from the real country data once the game is live. General web-game advice usually starts with Spanish, Portuguese, French, German and Turkish. That is not CrazyGames-specific.
+
+## Drivable main menu (user idea, 2026-12-08)
+
+The game loads straight into the main menu, and the menu sits over a **live 3D world where the player can already drive their car**: free roam in the synthwave environment. Play, Mode and Settings sit on top. Reasons:
+- the player does something the moment the game loads, instead of only pressing buttons;
+- later, there is something to do while waiting for a match;
+- the user expects it to help retention.
+
+**Notes (Claude):**
+- Proven pattern: Rocket League's Free Play while matchmaking, Fortnite's pre-match island, Forza Horizon's menu-in-world.
+- It teaches the controls before the first match, which doubles as the onboarding CrazyGames recommends.
+- It helps **conversion** (time to the first fun moment) most directly. Day-1 retention still mostly depends on the match itself.
+- It needs the menu and the game on **one page** (today they are two). This is the same change #1 already wants for loading speed.
+
+**Design questions to settle:**
+1. **The world:** "without mountains" or "with our mountains"? Its size and edges (can you fall off?), and props such as ramps, a few color tiles to try, bots driving around.
+2. **Camera:** a slow cinematic shot until the player presses a drive key, then the chase camera?
+3. **Mobile:** touch controls (joystick + buttons) and menu buttons compete for an 800×450 screen. Options: menu on one side, a "Drive" toggle, or touch controls that appear when the player touches the empty area.
+4. **Keys:** Space/Enter must not press a menu button while driving. All menu actions use mouse/touch, or keys that don't drive.
+5. **Play → match transition:** a fade, or the car flies/drops into the arena. [MP] While matchmaking: keep driving with a "Searching… 3/8" chip.
+6. **Cost:** the menu world runs under the same Graphics levels (#1); it must load fast because it is the first thing on screen.
+7. **Sound:** menu music + engine sound while roaming (#6).
+
+**Answers (2026-12-08):**
+1. **World:** with our synthwave mountains.
+2. **Mobile:** the drivable menu does not suit phones. **Desktop (laptops/PCs) gets the drivable menu.** Phones get either a basic menu or a different, mobile-friendly interactive menu (options below). The device type comes from the CrazyGames SDK (`systemInfo.device.type`), not touch detection.
+3. **Play → match:** a **seamless transition** (no loading cut). To be designed.
+
+**Mobile menu: decided 2026-12-08: option A, kept simple.** Phones get normal menu buttons over the live 3D world: the car idles and bots cruise around in the background. The player can't control anything, but the menu is not a static image. Options B (tap/swipe touches) and C (a "Free drive" button) were not chosen.
+- **Tablets:** treated as mobile for now (touch controls, simple menu). Not yet confirmed by the user; revisit after a tablet playtest.
+
+**Seamless transition idea (draft):** the arena's tile platform already stands in the menu world. On Play, the menu UI slides out, the camera swoops up, and the car drops onto the platform (like the respawn drop). There is no fade or load.
+
+**Transition: agreed 2026-12-08:** build the swoop-and-drop idea above and judge it in the real game during implementation.
+
+## Remaining screens: accepted 2026-12-08
+
+1. **Loading screen:** a title and a progress bar in the chosen style. Kept short, because the single-page build (#1) loads the menu world first.
+2. **Settings:** one panel with tabs (Graphics / Audio / Controls), opened from the main menu and from pause.
+   - Graphics: Auto/Low/Medium/High, plus Max frame rate (testing).
+   - Audio: Master, Music, Effects.
+   - Controls: a key list on desktop, a few touch layout options on mobile.
+   - Rebinding is left out at launch, to keep it small. It may come later because of the Shift/Sticky Keys watch item.
+3. **Pause:** Resume, Settings, How to play, Leave to menu. **P** opens it on desktop and a small "II" button opens it on mobile. Escape is removed (CrazyGames rule).
+4. **Eliminated:** "You placed 5th" + Spectate (default) + Play again. It doesn't block the view, so the player can keep watching.
+5. **How to play:** a single card with icons for the controls and the rule ("reach the called color"). The menu world teaches driving on desktop. On mobile, the card is shown once before the first match.
+6. **Popups:** one shared popup style for all of them (MP connection lost, room full, and so on), so new ones cost nothing.
+
+## Two styles, tried for real (2026-12-08)
+
+The user likes both mockup styles (A Neon, B Juicy) and wants to try both. Plan: build the real UI **once**, with the look in a separate theme layer (CSS variables + per-style rules, as in the mockup). Then both styles can be switched in the real game with a dev toggle, and the final pick is made by playtesting. The user's Figma designs feed into the same theme layer.
+
+## Mockups
+
+`mockups/ui-styles.html` is a dev-only page, not in the build. Open it at `http://localhost:5173/Color-Tiles/mockups/ui-styles.html` with `npm run dev` running.
+- Styles: A Neon, B Juicy.
+- Screens: Main menu (layout leaves the middle free for the driving car), In-game HUD, Lives-left moment.
+- Sizes: 1920×1080 and 800×450 (real size).
+- URL params work too, for example `?style=juicy&screen=hud&size=800x450`.
+- The background is a CSS stand-in for the 3D scene.
+
+## Open questions
+
+1. ~~Which screens to mock up first?~~ HUD + main menu + lives-left (done).
+2. ~~First-time flow~~: replaced by the drivable main menu above.

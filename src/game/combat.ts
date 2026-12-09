@@ -105,6 +105,7 @@ export class Combat {
   blasts: Blast[] = [];
   events: CombatEvent[] = [];
   active = true; // false after the match ends: nothing scores any more
+  playerPickupsOnly = false; // cyberpunk 7: only you take cards (the test cars drive through them)
   private clock = 0;
   private grid!: TileGrid; // the platform: square or bowl (shape, edge and floor height)
 
@@ -337,6 +338,7 @@ export class Combat {
       }
       for (const f of this.fighters) {
         if (!f.canBeHit || f.slots.length >= MAX_SLOTS) continue;
+        if (this.playerPickupsOnly && f.racer.brain) continue;
         // Take it by driving through the card (the reach grows with the card size setting)
         if (Math.hypot(f.racer.x - p.x, f.racer.z - p.z) > 1.8 * settings.blurPickupSize + f.racer.halfLength) continue;
         f.slots.push(p.kind);

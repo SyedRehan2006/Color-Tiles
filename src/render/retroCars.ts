@@ -224,6 +224,8 @@ export function makeRetroCar(kind: RetroKind, color: number): THREE.Group {
     for (const sx of [-1, 1]) mesh(g, box(0.28, 0.06, 0.05), headMat, sx * 0.28, noseY + 0.02, -0.99);
     mesh(g, box(0.82, 0.07, 0.04), tailMat, 0, tailY, 0.99); // light bar across the tail
   }
+  // Where the tail lights are (model space), for effects such as the cyberpunk 7 boost beams
+  g.userData.tailLights = [-1, 1].map((sx) => [sx * 0.3, tailY, 1.02]);
   const exhaust = new THREE.CylinderGeometry(0.035, 0.035, 0.1, 8).rotateX(Math.PI / 2);
   for (const sx of [-1, 1]) mesh(g, exhaust, trimMat, sx * 0.25, -0.1, 1.03);
 

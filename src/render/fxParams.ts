@@ -123,6 +123,7 @@ export interface SpeedFxParams {
   lineColorB: number;
   fringe: number; // extra color fringing at the edges while fast
   vignette: number; // extra dark corners while fast
+  fovKickOn: boolean; // off = the view never widens with speed (the other speed effects stay)
   fovKick: number; // degrees the view widens at full speed
   roll: number; // degrees the camera leans when steering at speed
   shake: number; // strength of the landing and speed shake
@@ -143,8 +144,107 @@ export const SPEEDFX_DEFAULTS: SpeedFxParams = {
   lineColorB: 0xff2bd6,
   fringe: 0.012,
   vignette: 0.25,
+  fovKickOn: true,
   fovKick: 10,
   roll: 2.5,
   shake: 0.5,
 };
 export const speedfx: SpeedFxParams = { ...SPEEDFX_DEFAULTS };
+
+// Cyberpunk 7: what happens when you take a pickup card (appearance panel, saved per theme)
+// (A taken card just vanishes: no burst, no ring around the car. Decided 2026-12-02.)
+export interface PickupFxParams {
+  edgeFlash: boolean; // a soft flash of the card's color at the screen edges
+  flashStrength: number; // 0..1: how bright the flash starts
+  flashTime: number; // s to fade out
+  flashSize: number; // px: how far the glow reaches in from the edges
+  flashSpread: number; // px: the solid band at the very edge before the glow fades
+  // Tint: the car is washed in the card's color for a moment (docs/mechanics/08_c7_powerups.md)
+  auraTime: number; // s the tint lasts
+  auraPulse: number; // 0 = steady .. 1 = strong flicker
+  tintOn: boolean;
+  tintAmount: number; // 0..1
+}
+export const PICKUPFX_DEFAULTS: PickupFxParams = {
+  edgeFlash: true, flashStrength: 1, flashTime: 0.42, flashSize: 140, flashSpread: 200, // the user's final values (2026-12-05)
+  auraTime: 0.5, auraPulse: 0.25,
+  tintOn: true, tintAmount: 0.35,
+};
+export const pickupfx: PickupFxParams = { ...PICKUPFX_DEFAULTS };
+
+// Cyberpunk 7: the boost's effects (power-up panel, saved per theme with the look)
+export interface BoostFxParams {
+  fovOn: boolean; // the view widens fast, then eases back
+  fovAmount: number; // degrees at the peak
+  fovIn: number; // s to reach the peak
+  fovOut: number; // s to ease back to normal
+  shakeOn: boolean; // a slight camera shake
+  shakeAmount: number; // how strong at the start (0.5 = slight)
+  shakeTime: number; // s until it has died down
+  // The pickup edge flash in reverse: the glow starts over the middle of the screen and pulls out to the edges
+  waveOn: boolean;
+  waveStrength: number; // 0..1: how bright it is
+  waveTime: number; // s from the middle out to the edges (and fading there)
+  waveSize: number; // px: how far the glow reaches in from the edges at the end
+  waveSpread: number; // px: the solid band at the very edge at the end
+  // Light trails: a thin sharp streak from each tail light along its path (only while boosting, in the card's color)
+  trailOn: boolean;
+  trailTime: number; // s of path the trail covers (at 60 m/s, 0.35 s = 21 m)
+  trailWidth: number; // m: width of the bright core
+  trailGlow: number; // 0..1: faint glow at its sides (0 = just the sharp line)
+  trailStrength: number; // brightness
+  trailMinSpeed: number; // m/s: full trail above this, fading out below
+}
+export const BOOSTFX_DEFAULTS: BoostFxParams = {
+  // the user's final values (2026-12-05, docs/saved-values/2026-12-05.json)
+  fovOn: true, fovAmount: 6, fovIn: 0.25, fovOut: 1,
+  shakeOn: true, shakeAmount: 3, shakeTime: 0.35,
+  waveOn: true, waveStrength: 0.45, waveTime: 0.3, waveSize: 320, waveSpread: 58,
+  trailOn: true, trailTime: 0.55, trailWidth: 0.05, trailGlow: 0.3, trailStrength: 2.5, trailMinSpeed: 15,
+};
+export const boostfx: BoostFxParams = { ...BOOSTFX_DEFAULTS };
+
+// Cyberpunk 7 darts effects (c7Darts.ts, the Darts card in the power-up panel; saved with the look)
+export interface DartFxParams {
+  hitSparksOn: boolean; // sparks where a dart hits a car
+  hitSparks: number; // how many
+  floorSparksOn: boolean; // sparks where a dart ends its flight in the floor
+  floorSparks: number;
+  sparkSpeed: number; // m/s they fly out at (each one a bit faster or slower)
+  sparkLife: number; // s (each one a bit longer or shorter)
+  sparkWidth: number; // m
+  sparkStreak: number; // s: how long a streak a spark draws behind it (x its speed)
+  sparkGravity: number; // m/s²
+  sparkBright: number;
+  // When you fire a dart
+  flashOn: boolean; // muzzle flash: a sharp star of light at the nose
+  flashSize: number; // m across
+  flashTime: number; // s
+  flashBright: number;
+  recoilOn: boolean; // the car's body kicks back and its nose lifts (looks only)
+  recoilKick: number; // m back
+  recoilTilt: number; // degrees nose up
+  recoilTime: number; // s
+  camKickOn: boolean; // the camera is pushed back once (you only)
+  camKick: number; // m
+  camKickTime: number; // s
+  hudPopOn: boolean; // the darts card on the HUD pops and its count ticks down
+}
+export const DARTFX_DEFAULTS: DartFxParams = {
+  hitSparksOn: true, hitSparks: 26, floorSparksOn: true, floorSparks: 14,
+  sparkSpeed: 14, sparkLife: 0.45, sparkWidth: 0.05, sparkStreak: 0.03, sparkGravity: 22, sparkBright: 2.2,
+  flashOn: true, flashSize: 1.8, flashTime: 0.09, flashBright: 2.5,
+  recoilOn: true, recoilKick: 0.15, recoilTilt: 2.5, recoilTime: 0.2,
+  camKickOn: true, camKick: 0.3, camKickTime: 0.18,
+  hudPopOn: true,
+};
+export const dartfx: DartFxParams = { ...DARTFX_DEFAULTS };
+
+// Cyberpunk 7 only: the chase camera (appearance panel, saved per theme)
+export interface C7CamParams {
+  pullBack: boolean; // off = the car stays the same distance away at any speed
+  pullDist: number; // m the camera pulls back at top speed (60 m/s); more during a boost
+  pullSmooth: number; // s for the distance to catch up with the speed (higher = softer)
+}
+export const C7CAM_DEFAULTS: C7CamParams = { pullBack: false, pullDist: 5, pullSmooth: 0.6 };
+export const c7cam: C7CamParams = { ...C7CAM_DEFAULTS };

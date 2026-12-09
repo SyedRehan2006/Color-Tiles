@@ -47,7 +47,7 @@ Blur mode has its own theme list: cyberpunk 3-6 and **cyberpunk 7** (called "new
 
 ## Cyberpunk 7: plain drive, no combat (decided 2026-11-26)
 
-Cyberpunk 7 is being turned into its own experience, step by step. Step 1: everything from the combat step is switched off for this theme only: no power-ups or pickups, no health or wrecks, no bots, no match timer, no points, no leaderboard or results screen, and no FIRE/BACK/NEXT touch buttons. Just your car on the platform; a fall drops you back in after the respawn delay. The settings panel hides the Power-ups and Bots sections while it is picked. Cyberpunk 3-6 in Blur mode keep the combat. The code is untouched, only switched off: `combatOn()` / `fighting` in `src/main.ts` (set at each restart; a theme switch rebuilds the cars and restarts).
+Cyberpunk 7 is being turned into its own experience, step by step. Step 1: everything from the combat step is switched off for this theme only: no power-ups or pickups, no health or wrecks, no bots, no match timer, no points, no leaderboard or results screen, and no FIRE/BACK/NEXT touch buttons. Just your car on the platform; a fall drops you back in after the respawn delay. The settings panel hides the Power-ups and Bots sections while it is picked. Cyberpunk 3-6 in Blur mode keep the combat. (Since then the cyberpunk 7 power-ups are being designed: `docs/mechanics/08_c7_powerups.md`; the pickup cards are back there for review.) The code is untouched, only switched off: `combatOn()` / `fighting` in `src/main.ts` (set at each restart; a theme switch rebuilds the cars and restarts).
 
 ## Settings per mode (decided 2026-11-21)
 

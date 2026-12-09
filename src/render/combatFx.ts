@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { POWERS, type Combat, type CombatEvent, type PowerKind } from "../game/combat";
 import { groundAt } from "../game/ground";
 import { settings } from "../game/settings";
-import { CARD_ASPECT, cardTexture } from "./powerCards";
+import { CARD_ASPECT, cardAspect, cardTexture, testArt } from "./powerCards";
 
 // One pickup in the world: the floating card, a soft halo behind it, a light beam and a ring on the floor
 interface PickupLook {
@@ -16,12 +16,12 @@ interface PickupLook {
   ring: THREE.Mesh;
   ringMat: THREE.MeshBasicMaterial;
   kind: PowerKind | null;
+  test: boolean; // showing the dev-only test art (see powerCards.ts)
   up: boolean; // shown last frame
   appear: number; // 0..1 pop-in after it comes back
   pop: number; // s since it was taken (-1 = not popping)
 }
 const CARD_HEIGHT = 3.3; // m at size 1 (a car is 2 m long at scale 1)
-const CARD_FLOAT = 3; // m above the floor
 const APPEAR_TIME = 0.45; // s
 const POP_TIME = 0.35; // s
 
@@ -164,7 +164,8 @@ export class CombatFx {
   onEvent(e: CombatEvent) {
     switch (e.type) {
       case "pickup": {
-        const y = groundAt(e.x, e.z) + CARD_FLOAT * settings.blurPickupSize;
+        if (!this.takeBurst) break;
+        const y = groundAt(e.x, e.z) + settings.blurCardFloat * settings.blurPickupSize;
         this.burst(e.x, y, e.z, POWERS[e.kind].color, 36, 9, 0.55);
         this.burst(e.x, y, e.z, 0xffffff, 14, 5, 0.35);
         break;
@@ -289,6 +290,11 @@ export class CombatFx {
 
   // The pickup cards: always turned toward the camera with a gentle sway, bobbing, a pop-in when they come
   // back and a burst when taken. One look per pickup (same index), so a taken card can finish its pop.
+  // Cyberpunk 7: just the card (no light beam, halo, floor ring or sparkles)
+  plainCards = false;
+  // Off = a taken card vanishes at once, without growing, fading or sparks (cyberpunk 7 pickup effects)
+  takeBurst = true;
+
   private updatePickups(dt: number, combat: Combat, cam: THREE.Vector3) {
     const t = this.time;
     const size = settings.blurPickupSize;
@@ -301,10 +307,12 @@ export class CombatFx {
       }
       const up = p.cooldown <= 0;
       if (up && !l.up) l.appear = 0; // came back: pop in
-      if (!up && l.up) l.pop = 0; // just taken: burst
+      if (!up && l.up) l.pop = this.takeBurst ? 0 : POP_TIME; // just taken: burst (or vanish at once)
       l.up = up;
-      if (l.kind !== p.kind && (up || l.pop < 0 || l.pop >= POP_TIME)) {
+      const test = testArt();
+      if ((l.kind !== p.kind || l.test !== test) && (up || l.pop < 0 || l.pop >= POP_TIME)) {
         l.kind = p.kind;
+        l.test = test;
         const c = POWERS[p.kind].color;
         l.cardMat.map = cardTexture(p.kind);
         l.cardMat.needsUpdate = true;
@@ -319,8 +327,9 @@ export class CombatFx {
       l.group.position.set(p.x, floor, p.z);
       l.group.scale.setScalar(size);
       // Face the camera (around the vertical axis only), plus a slow sway so it feels alive
-      const yaw = Math.atan2(cam.x - p.x, cam.z - p.z) + Math.sin(t * 1.4 + i) * 0.22;
-      l.card.rotation.set(0, yaw, Math.sin(t * 1.1 + i * 2) * 0.05);
+      const sway = settings.blurCardSway;
+      const yaw = Math.atan2(cam.x - p.x, cam.z - p.z) + Math.sin(t * 1.4 + i) * 0.22 * sway;
+      l.card.rotation.set(0, yaw, Math.sin(t * 1.1 + i * 2) * 0.05 * sway);
       l.halo.rotation.y = yaw;
       let s = 1;
       let fade = 1;
@@ -336,18 +345,22 @@ export class CombatFx {
         fade = 1 - k;
         lift = 1.6 * k;
       }
-      const bob = Math.sin(t * 2.2 + i * 1.7) * 0.22;
-      l.card.position.y = CARD_FLOAT + bob + lift;
+      const bob = Math.sin(t * 2.2 + i * 1.7) * settings.blurCardBob;
+      l.card.position.y = settings.blurCardFloat + bob + lift;
       l.card.scale.setScalar(Math.max(0.01, s));
-      l.cardMat.opacity = fade;
-      l.halo.position.y = CARD_FLOAT + bob + lift;
+      l.card.scale.x *= (cardAspect() / CARD_ASPECT) * settings.blurCardWidth; // the test art is wider than our cards
+      l.card.scale.y *= settings.blurCardTall;
+      l.cardMat.opacity = fade * settings.blurCardOpacity;
+      l.cardMat.color.setScalar(settings.blurCardBright);
+      l.halo.position.y = settings.blurCardFloat + bob + lift;
       l.halo.scale.setScalar(Math.max(0.01, s) * (1 + Math.sin(t * 3 + i) * 0.06));
       l.haloMat.opacity = 0.55 * fade;
       l.beamMat.opacity = (up ? 0.22 + 0.06 * Math.sin(t * 4 + i) : 0.22 * fade) * Math.min(1, s);
       l.ring.scale.setScalar(Math.max(0.01, s) * (1 + Math.sin(t * 3 + i) * 0.07));
       l.ringMat.opacity = 0.7 * fade;
+      l.halo.visible = l.beam.visible = l.ring.visible = !this.plainCards;
       // A few sparkles rising from the ring
-      if (up && Math.random() < dt * 6) {
+      if (up && !this.plainCards && Math.random() < dt * 6) {
         const a = Math.random() * Math.PI * 2;
         this.emit(p.x + Math.cos(a) * 1.6 * size, floor + 0.2, p.z + Math.sin(a) * 1.6 * size, POWERS[p.kind].color, 0.7, 1.2);
       }
@@ -371,7 +384,7 @@ export class CombatFx {
     card.renderOrder = 6; // over its halo
     group.add(beam, ring, halo, card);
     this.group.add(group);
-    return { group, card, cardMat, halo, haloMat, beam, beamMat, ring, ringMat, kind: null, up: false, appear: 1, pop: -1 };
+    return { group, card, cardMat, halo, haloMat, beam, beamMat, ring, ringMat, kind: null, test: false, up: false, appear: 1, pop: -1 };
   }
 
   // Clear everything left from the last match
