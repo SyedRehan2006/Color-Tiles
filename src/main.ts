@@ -700,6 +700,7 @@ function restartMatch() {
   overtimeShown = false;
   lastTargets = 0;
   justOut.length = 0;
+  for (const r of racers) r.brain?.reset(); // bots forget the last match (round numbers restart at 1)
   if (!BLUR) rounds.start(); // Blur mode has no rounds (yet)
   reportGameplay(); // Play again from the end screen: gameplay again
 }
@@ -1474,6 +1475,8 @@ if (import.meta.env.DEV) {
     pause: pauseGame,
     showEnd, // e.g. __app.showEnd("YOU WIN!", "test") to check happytime
     state: () => appState,
+    // Round state + the tile color under each car (index 0 = you): e.g. check bots reach the called color
+    bots: () => ({ state: rounds.state, round: rounds.round, target: rounds.targetColor, under: racers.map((r) => (r.fallen ? null : tileGrid.colors[tileGrid.tileAt(r.x, r.z)] ?? -1)), alive: racers.filter((r) => !r.fallen && r.lives > 0).length }),
     info: () => ({ geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? 0 }),
   };
 }

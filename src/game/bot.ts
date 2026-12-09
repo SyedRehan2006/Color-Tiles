@@ -92,6 +92,17 @@ export class BotBrain {
   private hasTarget = false;
   private wanderTimer = 0;
 
+  // A new match: forget the last match's round and target. Without this, round 1 of the next match looked
+  // like "the same round" (round numbers restart at 1) and the bots drove to their old, stale tile.
+  reset() {
+    this.lastRound = -1;
+    this.wait = 0;
+    this.runTime = 0;
+    this.retargetAt = Infinity;
+    this.hasTarget = false;
+    this.wanderTimer = 0;
+  }
+
   drive(car: BotCar, w: BotWorld, dt: number): DriveInput {
     this.lastArchetype = archetypeFor(this.roll, w.mix);
     const t = TRAITS[this.lastArchetype];
