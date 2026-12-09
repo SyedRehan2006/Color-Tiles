@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { rigCar } from "./carRig";
 
 // Retro-futuristic JDM cars for the neon themes, built in code (no model files, so no download).
 // Each body is a side profile pulled out sideways (with a small bevel), with real wheel arches cut into
@@ -7,6 +8,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 // Paint is two-tone: the car's color on top, a shifted version below. Thin glowing edge lines trace the
 // shapes, like the mountains in the scenery.
 // Like carModels.ts: the car faces -Z, the origin is the collider's center (1 x 0.5 x 2 m), the floor is y = -0.25.
+// The finished group is split into a body and four wheel pivots (carRig.ts) so carFx.ts can steer, spin and lean.
 export type RetroKind = "hatch" | "wedge" | "fastback";
 
 // Profile coordinates: x runs along the car (+1 = nose, -1 = tail), y is height. In 3D, z = -x.
@@ -71,6 +73,10 @@ function getWheelGeo() {
   return wheelGeo;
 }
 const wheelMats = [tyreMat, rimMat, dishMat, rimMat];
+// At speed the spokes are hidden and a blur disc shows instead (carFx.ts swaps these in)
+const hiddenMat = new THREE.MeshBasicMaterial({ visible: false });
+const wheelMatsBlurred = [tyreMat, rimMat, dishMat, hiddenMat];
+const blurColor = new THREE.Color(0x7068dc).multiplyScalar(0.8); // unlit, so darker than rimMat to match how the lit rim looks
 
 interface ShapeGeos {
   body: THREE.BufferGeometry;
@@ -190,7 +196,8 @@ export function makeRetroCar(kind: RetroKind, color: number): THREE.Group {
   const lineMat = new THREE.LineBasicMaterial({ color: accent });
   const stripeMat = new THREE.MeshBasicMaterial({ color: accent });
   const glowMat = new THREE.MeshBasicMaterial({ color: upper.clone().multiplyScalar(1.5) });
-  g.userData.disposables = [paint, lineMat, stripeMat, glowMat];
+  const tail = tailMat.clone(); // its own copy, so this car's brake lights can flare on their own
+  g.userData.disposables = [paint, lineMat, stripeMat, glowMat, tail];
 
   const s = SPECS[kind];
   mesh(g, geos.body, paint, 0, 0, 0);
@@ -203,7 +210,8 @@ export function makeRetroCar(kind: RetroKind, color: number): THREE.Group {
 
   // Wheels
   const wg = getWheelGeo();
-  for (const sx of [-1, 1]) for (const z of [-WHEEL_Z, WHEEL_Z]) mesh(g, wg, wheelMats, sx * WHEEL_X, WHEEL_Y, z);
+  const wheels: THREE.Mesh[] = [];
+  for (const sx of [-1, 1]) for (const z of [-WHEEL_Z, WHEEL_Z]) wheels.push(mesh(g, wg, wheelMats, sx * WHEEL_X, WHEEL_Y, z));
 
   // Glowing stripe along the paint split, between the wheels
   for (const sx of [-1, 1]) mesh(g, box(0.02, 0.022, 0.62), stripeMat, sx * 0.455, 0.05, 0);
@@ -218,11 +226,11 @@ export function makeRetroCar(kind: RetroKind, color: number): THREE.Group {
   if (kind === "fastback") {
     for (const sx of [-1, 1]) {
       mesh(g, new THREE.CylinderGeometry(0.075, 0.075, 0.05, 12).rotateX(Math.PI / 2), headMat, sx * 0.3, noseY + 0.03, -1.0);
-      mesh(g, box(0.2, 0.09, 0.04), tailMat, sx * 0.3, tailY, 1.0);
+      mesh(g, box(0.2, 0.09, 0.04), tail, sx * 0.3, tailY, 1.0);
     }
   } else {
     for (const sx of [-1, 1]) mesh(g, box(0.28, 0.06, 0.05), headMat, sx * 0.28, noseY + 0.02, -0.99);
-    mesh(g, box(0.82, 0.07, 0.04), tailMat, 0, tailY, 0.99); // light bar across the tail
+    mesh(g, box(0.82, 0.07, 0.04), tail, 0, tailY, 1.01); // light bar across the tail (at 0.99 it was hidden inside the bodywork)
   }
   // Where the tail lights are (model space), for effects such as the cyberpunk 7 boost beams
   g.userData.tailLights = [-1, 1].map((sx) => [sx * 0.3, tailY, 1.02]);
@@ -251,5 +259,7 @@ export function makeRetroCar(kind: RetroKind, color: number): THREE.Group {
   g.traverse((o) => {
     if (o instanceof THREE.Mesh) o.castShadow = true;
   });
+  const rig = rigCar(g, wheels, WHEEL_R, tail, { color: blurColor, sharp: wheelMats, blurred: wheelMatsBlurred, width: WHEEL_W });
+  for (const m of rig.blurMats) g.userData.disposables.push(m);
   return g;
 }

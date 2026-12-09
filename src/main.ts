@@ -18,6 +18,7 @@ import { grade, reflection, speedfx, tirefx } from "./render/fxParams";
 import { SpeedFx } from "./render/speedFx";
 import { TireFx } from "./render/tireFx";
 import { EdgeFx } from "./render/edgeFx";
+import { CarFx } from "./render/carFx";
 import { scenery } from "./render/sceneryParams";
 import { SynthWorld } from "./render/synthWorld";
 import { neon } from "./render/neonParams";
@@ -74,6 +75,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const skyWorld = new SkyWorld(scene);
 const tireFx = new TireFx(scene); // skid marks, smoke, sparks (cyberpunk 5)
 const edgeFx = new EdgeFx(scene); // sparks and dust at tile edges (all themes)
+const carFx = new CarFx(scene, (x, z) => tileGrid.isSolidAt(x, z)); // wheels, body motion, lights, trails, impact sparks (all themes)
 const synthWorld = new SynthWorld(scene); // cyberpunk 3 scenery (hidden for the other themes)
 
 // Camera
@@ -349,7 +351,7 @@ function applyLook() {
   const c6 = isSpeedTheme(settings.theme);
   postFx.configure(isNeonTheme(settings.theme) && neon.bloomEnabled, neon, c5 && grade.enabled ? grade : null, c6 && speedfx.enabled);
   for (const r of racers) r.setReflection(c5 && reflection.enabled, reflection.strength);
-  tireFx.setEnabled(c5 && tirefx.enabled);
+  tireFx.setEnabled(isNeonTheme(settings.theme) && tirefx.enabled && carFx.tireFxAllowed); // skid marks + smoke: the neon themes (release: cyberpunk 6)
 }
 
 // Everything: the look, the shadow area, and the car models (heavier, so not for slider moves)
@@ -894,7 +896,8 @@ function animate() {
       wasGrounded = false;
     }
     if (settings.collisions) {
-      resolveBumps(racers, settings.bumpStrength, (a, _b, speed) => {
+      resolveBumps(racers, settings.bumpStrength, (a, b, speed) => {
+        carFx.impact(a, b, speed); // sparks in both cars' colors
         const heard = carAudio.spatial(a);
         sfx.bump(speed, heard.vol, heard.pan);
       });
@@ -958,6 +961,7 @@ function animate() {
     r.render(alpha, frameDt);
   }
   tireFx.update(frameDt, racers, followed.mesh.position);
+  carFx.update(frameDt * timeScale, racers, followed.mesh.position, camera.position); // follows the slow-mo
   // Cyberpunk 7 darts in flight, drawn a little past the last physics tick so they move smoothly; sparks where they hit
   for (const e of c7.impacts) if (combatRun && cardsOnly) c7darts.impact(e);
   c7.impacts.length = 0;

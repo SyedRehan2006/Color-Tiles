@@ -19,10 +19,24 @@ const GAME_KEYS = new Set([
   "Space", "ShiftLeft", "ShiftRight",
 ]);
 
+// Dev only: ?drive=drift|turn|brake|fast drives your car by itself (for headless screenshots of the car effects).
+// The pattern runs on physics ticks, so it is the same at any frame rate. Removed from builds.
+const AUTO_DRIVE = import.meta.env.DEV ? new URLSearchParams(location.search).get("drive") : null;
+function autoDrive(mode: string, tick: number): DriveInput {
+  const t = tick / 60;
+  const go = t > 1.5; // let the car land first
+  if (mode === "drift") return { throttle: !go ? 0 : t < 2 || t % 1 < 0.35 ? 1 : 0, steer: go ? 1 : 0, handbrake: t > 2, jumpPressed: false };
+  if (mode === "turn") return { throttle: go ? 1 : 0, steer: t > 2.2 ? 0.8 : 0, handbrake: false, jumpPressed: false };
+  if (mode === "brake") return { throttle: !go ? 0 : t < 3 ? 1 : -1, steer: 0, handbrake: false, jumpPressed: false };
+  if (mode === "jump") return { throttle: go ? 1 : 0, steer: 0, handbrake: false, jumpPressed: tick % 90 === 0 && go };
+  return { throttle: go ? 1 : 0, steer: Math.sin(t * 0.7) * 0.25, handbrake: false, jumpPressed: false }; // "fast"
+}
+
 export class KeyboardInput {
   private held = new Set<string>();
   private jumpLatched = false;
   private combat: CombatInput = { fire: false, fireBack: false, cycle: false };
+  private autoTicks = 0;
 
   constructor() {
     window.addEventListener("keydown", this.onKeyDown);
@@ -34,6 +48,7 @@ export class KeyboardInput {
 
   // Call once per physics tick. Reads the current state and consumes the jump press.
   read(): DriveInput {
+    if (import.meta.env.DEV && AUTO_DRIVE) return autoDrive(AUTO_DRIVE, this.autoTicks++);
     const h = this.held;
     const throttle =
       (h.has("KeyW") || h.has("ArrowUp") ? 1 : 0) -

@@ -69,6 +69,13 @@ export class CarController {
   slip = 0; // sideways speed before grip acts on it, m/s (for the tire effects)
   hardBraking = false; // braking from a fast speed (for the tire effects)
   topBoost = 1; // multiplier on the top speed the car eases back to (a cyberpunk 7 boost raises it for a moment)
+  // What the car is doing, for the car effects (carFx.ts: wheels, body lean, brake lights). Set every tick by
+  // update(); read them, don't write them. With multiplayer, other players' cars get these from the server.
+  steerNow = 0; // smoothed steering, -1 (left) .. 1 (right)
+  throttleNow = 0; // throttle as driven this tick, -1 .. 1
+  speedNow = 0; // forward speed, m/s (negative = rolling backward)
+  braking = false; // the throttle works against the motion (S while rolling forward, W while rolling back)
+  reversing = false; // driving backward under power
 
   // Hit reactions (cyberpunk 7 darts): a spin-out (no control, little grip, the car turns on its own, fading
   // out) and a shiver (a quick side-to-side wobble of the heading). Started by spinOut() / shiver().
@@ -263,6 +270,13 @@ export class CarController {
     }
     this.body.setLinvel({ x: vx, y: vy, z: vz }, true);
     this.body.setAngvel({ x: 0, y: yawRate, z: 0 }, true);
+
+    // For the effects
+    this.steerNow = this.steer;
+    this.throttleNow = input.throttle;
+    this.speedNow = vF;
+    this.braking = (input.throttle < 0 && vF > 0.5) || (input.throttle > 0 && vF < -0.5);
+    this.reversing = input.throttle < 0 && vF < -0.3;
   }
 
   // Speed along the facing direction, for the debug readout

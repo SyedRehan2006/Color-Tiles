@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { isNeonTheme, type ThemeId } from "./theme";
 import { makeRetroCar, type RetroKind } from "./retroCars";
+import { rigCar } from "./carRig";
 
 // Low-poly cars built from boxes and cylinders (no model files, so no download). Every car faces -Z and
 // fits the 1 x 0.5 x 2 m collider: the model's origin is the collider's center, so the wheels' bottoms
@@ -35,21 +36,26 @@ function part(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Mate
   return m;
 }
 
+// Adds the four wheels and returns them (carRig.ts turns them into steerable, spinning wheels)
 function wheels(g: THREE.Group, r: number, w: number, x: number, zFront: number, zBack: number) {
   const geo = GEO.wheel(r, w);
   const y = -0.25 + r;
+  const out: THREE.Mesh[] = [];
   for (const sx of [-1, 1]) {
-    part(g, geo, tyre, sx * x, y, zFront);
-    part(g, geo, tyre, sx * x, y, zBack);
+    out.push(part(g, geo, tyre, sx * x, y, zFront));
+    out.push(part(g, geo, tyre, sx * x, y, zBack));
   }
+  g.userData.wheelR = r;
+  return out;
 }
 
-function lights(g: THREE.Group, width: number, yFront: number, zFront: number, zBack: number) {
+function lights(g: THREE.Group, width: number, yFront: number, zFront: number, zBack: number, tail: THREE.Material) {
   const geo = box(0.2, 0.1, 0.06);
   for (const sx of [-1, 1]) {
     part(g, geo, headlight, sx * width * 0.32, yFront, zFront);
-    part(g, geo, taillight, sx * width * 0.32, yFront, zBack);
+    part(g, geo, tail, sx * width * 0.32, yFront, zBack);
   }
+  g.userData.tailLights = [-1, 1].map((sx) => [sx * width * 0.32, yFront, zBack + 0.03]);
 }
 
 // The neon themes (cyberpunk 2 to 5) use the retro JDM cars (retroCars.ts); the older themes keep these simple ones.
@@ -67,20 +73,23 @@ export function makeCarMesh(shape: CarShape, color: number, theme: ThemeId): THR
     metalness: cyber ? 0.5 : 0,
   });
   g.userData.bodyMaterial = body;
+  const tail = taillight.clone(); // this car's own copy, so its brake lights can flare
+  g.userData.disposables = [tail];
+  let wheelMeshes: THREE.Mesh[];
 
   if (shape === "sedan") {
     part(g, box(1, 0.36, 2), body, 0, -0.02, 0);
     part(g, box(0.82, 0.3, 1.05), glass, 0, 0.31, 0.12);
     part(g, box(0.86, 0.06, 1.0), body, 0, 0.48, 0.12); // roof
-    wheels(g, 0.22, 0.16, 0.5, -0.65, 0.65);
-    lights(g, 1, 0, -1.0, 1.0);
+    wheelMeshes = wheels(g, 0.22, 0.16, 0.5, -0.65, 0.65);
+    lights(g, 1, 0, -1.0, 1.0, tail);
   } else if (shape === "truck") {
     part(g, box(1, 0.34, 2), body, 0, 0, 0);
     part(g, box(0.92, 0.4, 0.75), body, 0, 0.34, -0.5); // cab
     part(g, box(0.8, 0.18, 0.04), glass, 0, 0.42, -0.89); // windshield
     part(g, box(0.92, 0.16, 0.9), trim, 0, 0.25, 0.5); // bed
-    wheels(g, 0.26, 0.2, 0.5, -0.65, 0.65);
-    lights(g, 1, 0.03, -1.0, 1.0);
+    wheelMeshes = wheels(g, 0.26, 0.2, 0.5, -0.65, 0.65);
+    lights(g, 1, 0.03, -1.0, 1.0, tail);
   } else {
     part(g, box(0.9, 0.2, 1.7), body, 0, -0.07, 0);
     part(g, box(0.5, 0.2, 0.4), trim, 0, 0.1, 0.1); // seat
@@ -88,8 +97,8 @@ export function makeCarMesh(shape: CarShape, color: number, theme: ThemeId): THR
     for (const sx of [-1, 1]) for (const sz of [-0.35, 0.5]) part(g, bar, trim, sx * 0.4, 0.2, sz);
     part(g, box(0.85, 0.05, 0.95), trim, 0, 0.43, 0.08); // roll cage roof
     part(g, box(1, 0.05, 0.28), body, 0, 0.3, 0.92); // wing
-    wheels(g, 0.27, 0.22, 0.52, -0.62, 0.62);
-    lights(g, 0.9, -0.02, -0.85, 0.85);
+    wheelMeshes = wheels(g, 0.27, 0.22, 0.52, -0.62, 0.62);
+    lights(g, 0.9, -0.02, -0.85, 0.85, tail);
   }
 
   if (cyber) {
@@ -103,6 +112,7 @@ export function makeCarMesh(shape: CarShape, color: number, theme: ThemeId): THR
   g.traverse((o) => {
     if (o instanceof THREE.Mesh) o.castShadow = true;
   });
+  rigCar(g, wheelMeshes, g.userData.wheelR as number, tail, null); // plain tyres: spin and steer, no blur
   return g;
 }
 

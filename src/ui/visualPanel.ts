@@ -3,7 +3,7 @@ import { TILE_COLORS } from "../game/tileGrid";
 import { neon, type NeonParams } from "../render/neonParams";
 import { LOOKS, PALETTES, isGlassTheme, isNeonTheme, type Look } from "../render/theme";
 import { WIRE_PRESETS, wire, wire5, type WireParams } from "../render/wireParams";
-import { boostfx, type BoostFxParams, dartfx, type DartFxParams, c7cam, type C7CamParams, edgefx, grade, pickupfx, reflection, speedfx, tirefx, type PickupFxParams, type EdgeFxParams, type GradeParams, type ReflectionParams, type SpeedFxParams, type TireFxParams } from "../render/fxParams";
+import { boostfx, type BoostFxParams, carfx, type CarFxParams, dartfx, type DartFxParams, c7cam, type C7CamParams, edgefx, grade, pickupfx, reflection, speedfx, tirefx, type PickupFxParams, type EdgeFxParams, type GradeParams, type ReflectionParams, type SpeedFxParams, type TireFxParams } from "../render/fxParams";
 import { scenery, type SceneryParams } from "../render/sceneryParams";
 import { CAMERA_PARAMS } from "../render/chaseCamera";
 import { BAKED_CONFIG } from "../render/bakedConfig";
@@ -115,6 +115,7 @@ const DEFAULTS = {
   boostfx: { ...boostfx },
   dartfx: { ...dartfx },
   c7cam: { ...c7cam },
+  carfx: { ...carfx },
   camera: cameraNow(),
   glass: { ...GLASS },
 };
@@ -138,6 +139,7 @@ interface VisualConfig {
   boostfx: BoostFxParams;
   dartfx?: DartFxParams;
   c7cam: C7CamParams;
+  carfx?: CarFxParams;
   camera: CameraConfig;
   glass: typeof GLASS;
 }
@@ -163,6 +165,7 @@ function currentConfig(): VisualConfig {
     boostfx: { ...boostfx },
     dartfx: { ...dartfx },
     c7cam: { ...c7cam },
+    carfx: { ...carfx },
     camera: cameraNow(),
     glass: { ...GLASS },
   };
@@ -190,6 +193,7 @@ function applyConfig(c: Partial<VisualConfig>) {
   if (c.boostfx) Object.assign(boostfx, c.boostfx);
   if (c.dartfx) Object.assign(dartfx, c.dartfx);
   if (c.c7cam) Object.assign(c7cam, c.c7cam);
+  if (c.carfx) Object.assign(carfx, c.carfx);
   if (Array.isArray(c.palette5)) c.palette5.forEach((v, i) => { if (typeof v === "number") PALETTES.cyberpunk5[i] = v; });
   if (Array.isArray(c.palette4)) c.palette4.forEach((v, i) => { if (typeof v === "number") PALETTES.cyberpunk4[i] = v; });
   if (c.camera) Object.assign(CAMERA_PARAMS, c.camera);
@@ -463,8 +467,8 @@ export class VisualPanel {
     this.slider(gGrade, "Color fringing", () => grade.chromatic, (v) => (grade.chromatic = v), 0, 0.03, 0.001);
     this.slider(gGrade, "Film grain", () => grade.grain, (v) => (grade.grain = v), 0, 0.2, 0.005);
 
-    const gTire = this.group(withC7("Tire effects (cyberpunk 5, 6)"));
-    this.gate(gTire, ["cyberpunk5", "cyberpunk6"]);
+    const gTire = this.group(withC7("Tire effects (cyberpunk 2-6)"));
+    this.gate(gTire, ["cyberpunk2", "cyberpunk3", "cyberpunk4", "cyberpunk5", "cyberpunk6"]); // the neon themes
     this.toggle(gTire, "Tire effects on", () => tirefx.enabled, (v) => (tirefx.enabled = v));
     this.toggle(gTire, "Skid marks", () => tirefx.marks, (v) => (tirefx.marks = v));
     this.toggle(gTire, "Neon trails (off = rubber)", () => tirefx.neonMarks, (v) => (tirefx.neonMarks = v));
@@ -495,6 +499,55 @@ export class VisualPanel {
     this.slider(gEdge, "Spark size (m)", () => edgefx.sparkSize, (v) => (edgefx.sparkSize = v), 0.05, 0.5, 0.01);
     this.slider(gEdge, "Spark brightness", () => edgefx.sparkBrightness, (v) => (edgefx.sparkBrightness = v), 0.3, 5, 0.1);
     this.toggle(gEdge, "Burst when going over", () => edgefx.burst, (v) => (edgefx.burst = v));
+
+    // All themes: the cars' own effects (carFx.ts). Trails and exhaust pops are "try once": judge them in play.
+    const gCar = this.group("Car effects (all themes)");
+    const cf = carfx as unknown as Record<string, number | boolean>;
+    const cs = (label: string, k: keyof CarFxParams, min: number, max: number, step: number) =>
+      this.slider(gCar, label, () => cf[k] as number, (v) => (cf[k] = v), min, max, step);
+    const ct = (label: string, k: keyof CarFxParams) => this.toggle(gCar, label, () => cf[k] as boolean, (v) => (cf[k] = v));
+    ct("Wheels spin and steer", "wheels");
+    cs("Steering angle (deg)", "steerMax", 0, 45, 1);
+    cs("Drift wheelspin (x car speed)", "wheelspin", 1, 5, 0.1);
+    cs("Air spin-down (1/s)", "airSpinDown", 0, 4, 0.05);
+    ct("Wheel blur at speed", "wheelBlur");
+    cs("Blur starts at (m/s)", "blurStart", 0, 40, 0.5);
+    cs("Blur full at (m/s)", "blurFull", 1, 60, 0.5);
+    cs("Blur opacity", "blurOpacity", 0, 1, 0.01);
+    ct("Body motion", "body");
+    cs("Body roll max (deg)", "rollMax", 0, 8, 0.1);
+    cs("Roll per 10 m/s² (deg)", "rollPerG", 0, 6, 0.05);
+    cs("Body pitch max (deg)", "pitchMax", 0, 6, 0.1);
+    cs("Pitch per 10 m/s² (deg)", "pitchPerG", 0, 6, 0.05);
+    cs("Landing dip (m)", "landDip", 0, 0.2, 0.005);
+    cs("Spring speed (Hz)", "springHz", 0.5, 6, 0.05);
+    cs("Spring damping (1 = no bounce)", "springDamping", 0.2, 1.5, 0.01);
+    cs("Engine shake (mm)", "idleShake", 0, 10, 0.1);
+    ct("Brake lights flare", "brakeLights");
+    cs("Brake light brightness (x)", "brakeFlare", 1, 6, 0.05);
+    cs("Brake light halo size (m)", "brakeGlow", 0, 3, 0.05);
+    ct("Headlight glow on floor", "headGlow");
+    cs("Glow strength", "headGlowStrength", 0, 1, 0.01);
+    cs("Glow length (m)", "headGlowLength", 1, 12, 0.1);
+    cs("Glow width (m)", "headGlowWidth", 0.5, 8, 0.1);
+    this.color(gCar, "Glow color", () => carfx.headGlowColor, (v) => (carfx.headGlowColor = v));
+    ct("Tail-light trails (try)", "trails");
+    cs("Trails from speed (m/s)", "trailMinSpeed", 5, 60, 0.5);
+    cs("Trail length (s)", "trailTime", 0.05, 1, 0.01);
+    cs("Trail width (m)", "trailWidth", 0.01, 0.4, 0.005);
+    cs("Trail brightness", "trailBrightness", 0, 5, 0.05);
+    ct("Trail in car color (off = red)", "trailCarColor");
+    ct("Exhaust pops (try)", "pops");
+    cs("Pop size (m)", "popSize", 0.05, 1, 0.01);
+    cs("Pop brightness", "popBrightness", 0, 5, 0.05);
+    cs("Pop on launch below (m/s)", "popLaunchSpeed", 0, 20, 0.5);
+    cs("Pop on throttle lift above (m/s)", "popLiftSpeed", 5, 60, 0.5);
+    ct("Impact sparks (car hits)", "impact");
+    cs("Sparks on a hard hit", "impactCount", 4, 120, 1);
+    cs("Hard hit at (m/s closing)", "impactFullSpeed", 3, 60, 0.5);
+    cs("Spark speed (m/s)", "impactSpeed", 1, 25, 0.5);
+    cs("Spark size (m)", "impactSize", 0.03, 0.5, 0.01);
+    cs("Spark brightness", "impactBrightness", 0.3, 6, 0.1);
 
     // Cyberpunk 6 only: speed effects
     // Cyberpunk 7 only: effects when you take a pickup card (try each on and off)
