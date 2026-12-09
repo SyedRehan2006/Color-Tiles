@@ -1,0 +1,227 @@
+// The ?perf readout and report (P4, docs/release/03_optimising.md). Works in every build, the release one included,
+// but only when the URL has ?perf. Nothing is sent anywhere: the tester copies the report and pastes it to us.
+// Unity comparison: a stripped-down Stats window plus a "copy profiler summary" button.
+import type * as THREE from "three";
+import { getDeviceType } from "../platform/device";
+import { autoInfo, getFrameCap, getGpuName, qualityLabel } from "../render/quality";
+
+export const PERF = typeof location !== "undefined" && new URLSearchParams(location.search).has("perf");
+
+const STYLE = `
+.pf { position: fixed; left: 8px; top: 8px; z-index: 30; margin: 0; padding: 6px 8px; border-radius: 6px; background: rgba(0,0,0,0.55);
+  color: #b8ffcf; font: 11px/1.35 ui-monospace, Consolas, monospace; white-space: pre; pointer-events: none; user-select: none; }
+.pf.dev { left: 240px; } /* the dev debug readout sits top left */
+.pf button { pointer-events: auto; }
+.pf button, .pfr button { font: 600 11px system-ui, sans-serif; padding: 3px 8px; margin: 4px 4px 0 0; border: 0; border-radius: 4px; cursor: pointer;
+  background: #2c3550; color: #fff; }
+.pfr { position: fixed; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,0.6); }
+.pfr.show { display: flex; }
+.pfr > div { background: #11162a; color: #fff; padding: 14px; border-radius: 10px; width: min(92vw, 560px); font: 13px system-ui, sans-serif; }
+.pfr textarea { width: 100%; height: min(60vh, 380px); box-sizing: border-box; background: #070a16; color: #b8ffcf; border: 1px solid #2c3550;
+  font: 11px/1.4 ui-monospace, Consolas, monospace; padding: 8px; resize: none; }
+`;
+
+const RING = 600; // frame times kept for the live numbers (about 10 s at 60 fps)
+const BUCKET = 10; // s per bucket in the match report
+
+export class PerfOverlay {
+  private el = document.createElement("div");
+  private text = document.createElement("div");
+  private reportBox = document.createElement("div");
+  private area = document.createElement("textarea");
+  private copyBtn = document.createElement("button");
+  private frames = new Float32Array(RING);
+  private sorted = new Float32Array(RING);
+  private count = 0;
+  private head = 0;
+  private refresh = 0;
+  // the current (or last) match
+  private inMatch = false;
+  private matchTime = 0;
+  private matchFrames = 0;
+  private matchWorst = 0;
+  private matchSlow = 0; // frames over 33 ms
+  private bucketTime = 0;
+  private bucketFrames = 0;
+  private buckets: number[] = [];
+  private lastMatch = "";
+  private renderer: THREE.WebGLRenderer;
+  private gpu = "";
+
+  constructor(renderer: THREE.WebGLRenderer) {
+    this.renderer = renderer;
+    const style = document.createElement("style");
+    style.textContent = STYLE;
+    document.head.appendChild(style);
+    this.el.className = import.meta.env.DEV ? "pf dev" : "pf";
+    const report = document.createElement("button");
+    report.textContent = "Report";
+    report.addEventListener("click", () => this.showReport());
+    this.el.append(this.text, report);
+    this.reportBox.className = "pfr";
+    const inner = document.createElement("div");
+    const title = document.createElement("div");
+    title.textContent = "Performance report (paste this to the developer; nothing is sent automatically)";
+    title.style.marginBottom = "8px";
+    this.area.readOnly = true;
+    this.copyBtn.textContent = "Copy report";
+    this.copyBtn.addEventListener("click", () => this.copy());
+    const close = document.createElement("button");
+    close.textContent = "Close";
+    close.addEventListener("click", () => this.reportBox.classList.remove("show"));
+    inner.append(title, this.area, this.copyBtn, close);
+    this.reportBox.appendChild(inner);
+    // Keys typed in the report box must not drive the car or pause the game
+    this.reportBox.addEventListener("keydown", (e) => e.stopPropagation());
+    document.body.append(this.el, this.reportBox);
+    this.gpu = getGpuName();
+  }
+
+  // Once per drawn frame, with its real duration in seconds. `playing`: a match is running (not paused, not over).
+  frame(dt: number, playing: boolean) {
+    this.frames[this.head] = dt * 1000;
+    this.head = (this.head + 1) % RING;
+    if (this.count < RING) this.count++;
+    if (playing && this.inMatch && dt < 1) {
+      this.matchTime += dt;
+      this.matchFrames++;
+      if (dt * 1000 > this.matchWorst) this.matchWorst = dt * 1000;
+      if (dt > 1 / 30) this.matchSlow++;
+      this.bucketTime += dt;
+      this.bucketFrames++;
+      if (this.bucketTime >= BUCKET) {
+        this.buckets.push(this.bucketFrames / this.bucketTime);
+        this.bucketTime = 0;
+        this.bucketFrames = 0;
+      }
+    }
+    this.refresh -= dt;
+    if (this.refresh <= 0) {
+      this.refresh = 0.25;
+      this.text.textContent = this.liveText();
+    }
+  }
+
+  matchStart() {
+    this.inMatch = true;
+    this.matchTime = 0;
+    this.matchFrames = 0;
+    this.matchWorst = 0;
+    this.matchSlow = 0;
+    this.bucketTime = 0;
+    this.bucketFrames = 0;
+    this.buckets = [];
+  }
+
+  // The match is over: build its report and show it
+  matchEnd() {
+    if (!this.inMatch) return;
+    this.inMatch = false;
+    if (this.bucketFrames > 30) this.buckets.push(this.bucketFrames / this.bucketTime);
+    this.lastMatch = this.matchText();
+    this.showReport();
+  }
+
+  // avg ms, worst ms, 1% low fps over the frames in the ring
+  private stats() {
+    const n = this.count;
+    if (n === 0) return { avg: 0, worst: 0, low1: 0 };
+    let sum = 0;
+    let worst = 0;
+    for (let i = 0; i < n; i++) {
+      const v = this.frames[i];
+      sum += v;
+      if (v > worst) worst = v;
+    }
+    const s = this.sorted.subarray(0, n);
+    s.set(this.frames.subarray(0, n));
+    s.sort();
+    // 1% low: the average frame rate of the slowest 1% of frames
+    const k = Math.max(1, Math.floor(n * 0.01));
+    let slowSum = 0;
+    for (let i = n - k; i < n; i++) slowSum += s[i];
+    return { avg: sum / n, worst, low1: 1000 / (slowSum / k) };
+  }
+
+  private liveText() {
+    const st = this.stats();
+    const info = this.renderer.info;
+    const r = this.renderer.getPixelRatio();
+    const c = this.renderer.domElement;
+    const mem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+    const cap = getFrameCap();
+    return (
+      `fps ${(1000 / Math.max(st.avg, 0.001)).toFixed(0)}  1% low ${st.low1.toFixed(0)}\n` +
+      `ms avg ${st.avg.toFixed(1)}  worst ${st.worst.toFixed(1)}\n` +
+      `draws ${info.render.calls}  tris ${(info.render.triangles / 1000).toFixed(0)}k  progs ${info.programs?.length ?? 0}\n` +
+      (mem ? `heap ${(mem.usedJSHeapSize / 1048576).toFixed(0)} MB\n` : "") +
+      `${qualityLabel()}  cap ${cap === 0 ? "none" : cap}\n` +
+      `render ${c.width}x${c.height} @${r.toFixed(2)}  dpr ${window.devicePixelRatio}\n` +
+      `screen ${window.innerWidth}x${window.innerHeight} (${(window.innerWidth / Math.max(1, window.innerHeight)).toFixed(2)})  ${getDeviceType()}\n` +
+      `${this.gpu.slice(0, 48)}`
+    );
+  }
+
+  private matchText() {
+    const t = this.matchTime;
+    const avg = this.matchFrames / Math.max(t, 0.001);
+    const mm = Math.floor(t / 60);
+    const ss = Math.floor(t % 60).toString().padStart(2, "0");
+    return (
+      `Match: ${mm}:${ss} played, ${this.matchFrames} frames, avg ${avg.toFixed(1)} fps, worst ${this.matchWorst.toFixed(1)} ms, ` +
+      `${this.matchSlow} frames over 33 ms\n` +
+      `fps per ${BUCKET} s: ${this.buckets.map((b) => b.toFixed(0)).join(" ") || "-"}`
+    );
+  }
+
+  private reportText() {
+    const st = this.stats();
+    const info = this.renderer.info;
+    const a = autoInfo();
+    const c = this.renderer.domElement;
+    const mem = (performance as Performance & { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const cap = getFrameCap();
+    return [
+      `Neo-Rider perf report ${new Date().toISOString().slice(0, 16).replace("T", " ")}`,
+      `Build: ${import.meta.env.MODE}${import.meta.env.DEV ? " (dev)" : ""}`,
+      `GPU: ${this.gpu}`,
+      `Device: ${getDeviceType()}, ${nav.hardwareConcurrency ?? "?"} cores, ${nav.deviceMemory ?? "?"} GB`,
+      `Browser: ${navigator.userAgent}`,
+      `Screen: ${window.innerWidth}x${window.innerHeight} css px, aspect ${(window.innerWidth / Math.max(1, window.innerHeight)).toFixed(2)}, dpr ${window.devicePixelRatio}`,
+      `Render: ${c.width}x${c.height}, pixel ratio ${this.renderer.getPixelRatio().toFixed(2)}`,
+      `Quality: ${qualityLabel()} (Auto started at ${a.pick}: ${a.reason}; resolution scale ${a.scale.toFixed(2)}${a.blocked.length ? `; gave up on ${a.blocked.join(", ")}` : ""})`,
+      `Max frame rate: ${cap === 0 ? "unlimited" : cap}`,
+      `Last ${this.count} frames: avg ${(1000 / Math.max(st.avg, 0.001)).toFixed(1)} fps (${st.avg.toFixed(2)} ms), 1% low ${st.low1.toFixed(1)} fps, worst ${st.worst.toFixed(1)} ms`,
+      `Draw calls ${info.render.calls}, triangles ${info.render.triangles}, shader programs ${info.programs?.length ?? 0}, ` +
+        `geometries ${info.memory.geometries}, textures ${info.memory.textures}`,
+      mem ? `JS heap ${(mem.usedJSHeapSize / 1048576).toFixed(0)} MB of ${(mem.jsHeapSizeLimit / 1048576).toFixed(0)} MB` : "JS heap: not available",
+      this.inMatch ? `(match still running) ${this.matchText()}` : this.lastMatch || "Match: none finished yet",
+    ].join("\n");
+  }
+
+  showReport() {
+    this.area.value = this.reportText();
+    this.copyBtn.textContent = "Copy report";
+    this.reportBox.classList.add("show");
+  }
+
+  private async copy() {
+    const text = this.area.value;
+    try {
+      await navigator.clipboard.writeText(text);
+      this.copyBtn.textContent = "Copied!";
+    } catch {
+      // No clipboard permission (some iframes): select the text so a long-press / Ctrl+C copies it
+      this.area.focus();
+      this.area.select();
+      let ok = false;
+      try {
+        ok = document.execCommand("copy");
+      } catch {
+        ok = false;
+      }
+      this.copyBtn.textContent = ok ? "Copied!" : "Selected: copy it by hand";
+    }
+  }
+}

@@ -52,6 +52,9 @@ import { type AppState, hideLoadingLine, sdkLoadingStart, sdkLoadingStop } from 
 import { MainMenu } from "./ui/mainMenu";
 import { CAMERA_PARAMS, fairFov } from "./render/chaseCamera";
 import { initPlatform, platform as portal } from "./platform/platform"; // "portal": main.ts already has a tile "platform"
+import { autoInfo, getFrameCap, getLevelSpec, getRenderRatio, initQuality, onQualityChange, qualityFrame, qualityLabel, setSafeToSwitch, type LevelSpec } from "./render/quality";
+import { BlobShadows } from "./render/blobShadows";
+import { PERF, PerfOverlay } from "./ui/perfOverlay";
 
 // Which mode this page was opened with (?mode=blur). Blur: one big glass platform, no tiles or rounds.
 const MODE = modeFromUrl();
@@ -66,10 +69,14 @@ sdkLoadingStart(); // the platform SDK's loadingStart() (sent once the SDK is re
 // ready while we load (CrazyGames measures the loading); if it is slower, the game starts without it.
 await Promise.all([RAPIER.init(), portal.whenReady(3000)]);
 
-// Renderer: creates the <canvas> and draws to it
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+// Renderer: creates the <canvas> and draws to it.
+// No canvas anti-aliasing: it can't be changed later, and the post chain does it per graphics level instead
+// (MSAA on High, FXAA on Low/Medium, see postFx.ts). The pixel ratio comes from the graphics level (quality.ts).
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+initQuality(renderer.getContext()); // reads the GPU name; Auto picks its starting level
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(getRenderRatio(window.devicePixelRatio || 1));
+renderer.info.autoReset = false; // the post chain renders several times a frame: count the whole frame (reset in animate)
 renderer.domElement.style.display = "block";
 renderer.domElement.style.touchAction = "none"; // touch drags look around instead of scrolling the page
 document.body.style.margin = "0";
@@ -82,7 +89,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87ceeb);
 scene.fog = new THREE.Fog(0x87ceeb, 120, 500); // distant things fade into the sky color (color set by applyVisuals)
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap; // on/off and map size come from the graphics level (applyShadowQuality)
 const skyWorld = new SkyWorld(scene);
 const tireFx = new TireFx(scene); // skid marks, smoke, sparks (cyberpunk 5)
 const edgeFx = new EdgeFx(scene); // sparks and dust at tile edges (all themes)
@@ -127,6 +134,33 @@ function fitShadow() {
   cam.far = half * 5;
   cam.updateProjectionMatrix();
   sun.position.copy(SUN_DIR).multiplyScalar(half * 2);
+}
+
+// Graphics level -> shadows. Low: no shadow map, a blob under each car. Medium: 1024 shadow map. High: 2048 (the
+// old look). Both use PCF filtering: the one-tap BasicShadowMap was tried for Medium and its stair-step edges were
+// too visible on the glass. Switching the shadow map on or off recompiles the lit materials (a short hitch), so
+// that only happens when it really changes; Medium <-> High only resizes the map.
+const blobShadows = new BlobShadows(scene, (x, z) => tileGrid.isSolidAt(x, z));
+let shadowKind = "";
+function applyShadowQuality(spec: LevelSpec) {
+  const kind = `${spec.shadows}-${spec.shadowMapSize}-${spec.shadowRadius}`;
+  if (kind === shadowKind) return;
+  const recompile = renderer.shadowMap.enabled !== (spec.shadows === "map");
+  shadowKind = kind;
+  renderer.shadowMap.enabled = spec.shadows === "map";
+  if (spec.shadows === "map") {
+    sun.shadow.mapSize.set(spec.shadowMapSize, spec.shadowMapSize);
+    sun.shadow.radius = spec.shadowRadius;
+    sun.shadow.map?.dispose(); // rebuilt at the new size on the next shadow render
+    sun.shadow.map = null;
+  }
+  if (recompile) {
+    scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(m)) for (const x of m) x.needsUpdate = true;
+      else if (m) m.needsUpdate = true;
+    });
+  }
 }
 
 // Blur mode, every frame: move the shadow area to the watched car. Snapped to whole shadow-map texels,
@@ -348,7 +382,9 @@ function applyLook() {
   fog.far = c3 ? scenery.fogFar : c2 ? neon.fogFar : 500;
   sun.color.setHex(look.sunColor);
   sun.intensity = look.sunIntensity;
-  sun.castShadow = settings.shadows;
+  const blob = getLevelSpec().shadows === "blob"; // Low graphics: blob shadows instead of the shadow map
+  sun.castShadow = settings.shadows && !blob;
+  blobShadows.setVisible(settings.shadows && blob);
   hemi.color.setHex(look.hemiSky);
   hemi.groundColor.setHex(look.hemiGround);
   hemi.intensity = look.hemiIntensity;
@@ -838,13 +874,33 @@ window.addEventListener("keydown", (e) => {
 buildRacers(); // the cars exist from the start; the match itself only starts on Play
 applyVisuals();
 
-// Keep the view correct when the window is resized
-window.addEventListener("resize", () => {
+// Canvas size and render resolution: the window size, at the pixel ratio the graphics level (and Auto's dynamic
+// resolution) asks for. Called on resize and whenever that ratio changes.
+let appliedRatio = 0;
+function applyRenderSize() {
+  appliedRatio = getRenderRatio(window.devicePixelRatio || 1);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(appliedRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
-  postFx.setSize(window.innerWidth, window.innerHeight);
-});
+  postFx.setSize(window.innerWidth, window.innerHeight, appliedRatio);
+  synthWorld.setPixelRatio(appliedRatio);
+}
+window.addEventListener("resize", applyRenderSize);
+
+// Graphics level (src/render/quality.ts) -> car effects, post chain (anti-aliasing, bloom), shadows, the look and
+// the resolution. Runs at startup and whenever the level changes (the pause menu, or Auto stepping).
+function applyQuality() {
+  const spec = getLevelSpec();
+  carFx.setQuality(spec.fx); // before applyLook: it gates the tire effects
+  postFx.setQuality(spec);
+  applyShadowQuality(spec);
+  applyLook();
+  applyRenderSize();
+}
+onQualityChange(applyQuality);
+applyQuality();
+const perf = PERF ? new PerfOverlay(renderer) : null; // ?perf: the readout and match report (every build)
 
 // Game loop with a fixed physics timestep (like FixedUpdate + Update)
 // Input + debug readout (temporary)
@@ -944,16 +1000,60 @@ let airTicks = 0; // physics ticks the watched car has been in the air
 let tickState = "";
 let tickWhole = -1;
 
+// Max frame rate (quality.ts: 30 / 60 / unlimited). The browser calls animate at the screen's refresh rate; with a
+// cap, frames are skipped until the next one is due. Physics doesn't care: it runs at a fixed 60 Hz from real time.
+const FRAME_SLACK = 2; // ms early a frame may come and still count (refresh timing jitters a little)
+let frameDue = 0;
+// ?perf match report: when a match starts and ends (read from the match state each frame)
+let perfLive = false;
+let perfClock = 0;
+
+// Dev only: the frame-rate test and quality checks read the cars from a script (window.__perf)
+if (import.meta.env.DEV) {
+  (window as unknown as Record<string, unknown>).__perf = {
+    cars: () => racers.map((r) => [r.x, r.y, r.z, r.yaw, r.lives, r.fallen ? 1 : 0]),
+    clock: () => matchClock,
+    quality: () => ({ label: qualityLabel(), ratio: renderer.getPixelRatio(), cap: getFrameCap(), ...autoInfo() }),
+    info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, programs: renderer.info.programs?.length ?? 0, ratio: renderer.getPixelRatio(), canvas: [renderer.domElement.width, renderer.domElement.height], blobs: blobShadows.count }),
+  };
+}
+
+// Ease the game speed toward `target` for dt seconds of real time (exponential, rate TIME_EASE) and return how much
+// game time passed in them: target*dt + (start - target)*(1 - e^(-k*dt))/k, the exact area under the curve.
+const TIME_EASE = 12;
+function easeTimeScale(dt: number, target: number) {
+  if (dt <= 0) return 0;
+  const decay = Math.exp(-TIME_EASE * dt);
+  const game = target * dt + ((timeScale - target) * (1 - decay)) / TIME_EASE;
+  timeScale = target + (timeScale - target) * decay;
+  return game;
+}
+
 function animate() {
   const now = performance.now();
+  const cap = getFrameCap();
+  if (cap > 0) {
+    const interval = 1000 / cap;
+    if (now < frameDue - FRAME_SLACK) {
+      requestAnimationFrame(animate);
+      return;
+    }
+    frameDue = now - frameDue > interval ? now + interval : frameDue + interval; // far behind: start counting again
+  }
+  renderer.info.reset();
   const rawDt = (now - last) / 1000;
   // Clamp so a long pause (e.g. switching tabs) doesn't cause a huge catch-up
   const frameDt = Math.min(rawDt, 0.1);
   // Slow-mo on a fall: the game (physics, bots, round timer) runs slower for a moment, the camera and
   // the screen effects stay in real time. The speed eases in and out instead of jumping.
+  // The game time of this frame is the exact integral of the eased speed (not frame time x speed at the frame's end),
+  // and the frame is split where the slow-mo runs out, so the game clock follows real time the same way at
+  // 30, 60, 144 or 165 fps.
+  const slowPart = settings.slowMo ? Math.min(slowLeft, frameDt) : 0;
+  let gameDt = easeTimeScale(slowPart, slowTarget);
+  gameDt += easeTimeScale(frameDt - slowPart, 1);
   slowLeft = Math.max(0, slowLeft - frameDt);
-  timeScale += ((slowLeft > 0 && settings.slowMo ? slowTarget : 1) - timeScale) * (1 - Math.exp(-12 * frameDt));
-  if (appState === "playing" || appState === "menu") accumulator += frameDt * timeScale; // the pause menu freezes the game
+  if (appState === "playing" || appState === "menu") accumulator += gameDt; // the pause menu freezes the game
   last = now;
 
   fpsSmooth += (1 / Math.max(rawDt, 0.001) - fpsSmooth) * 0.05;
@@ -1123,6 +1223,7 @@ function animate() {
     r.updateLean(frameDt);
     r.render(alpha, frameDt);
   }
+  blobShadows.update(racers); // Low graphics only
   tireFx.update(frameDt, racers, followed.mesh.position);
   carFx.update(frameDt * timeScale, racers, followed.mesh.position, camera.position); // follows the slow-mo
   // Cyberpunk 7 darts in flight, drawn a little past the last physics tick so they move smoothly; sparks where they hit
@@ -1328,8 +1429,25 @@ function animate() {
     `fps       ${fpsSmooth.toFixed(0)}\n` +
     `worst ms  ${worstShown.toFixed(1)}`;
 
+  // Graphics: Auto measures this frame (dynamic resolution, level steps). A level change recompiles shaders, so it
+  // waits for a calm moment: not during a round.
+  setSafeToSwitch(appState !== "playing" || matchOver || (!BLUR && rounds.state === "roam"));
+  qualityFrame(rawDt);
+  if (getRenderRatio(window.devicePixelRatio || 1) !== appliedRatio) applyRenderSize();
+  if (perf) {
+    // A match runs from its start (matchClock back to 0) until a winner is decided or the player leaves for the menu
+    const live = !matchOver && appState !== "menu" && appState !== "loading";
+    if (live && (!perfLive || matchClock < perfClock)) {
+      if (perfLive) perf.matchEnd(); // restarted mid-match
+      perf.matchStart();
+    } else if (!live && perfLive) perf.matchEnd();
+    perfLive = live;
+    perfClock = matchClock;
+  }
+
   if (postFx.enabled) postFx.render(now / 1000);
   else renderer.render(scene, camera);
+  perf?.frame(rawDt, appState === "playing" && perfLive); // after the render: it reads this frame's draw calls
   if (!firstFrameDrawn) {
     // The world is on screen (shaders compiled): loading is over
     firstFrameDrawn = true;
