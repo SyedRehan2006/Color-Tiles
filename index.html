@@ -6,6 +6,10 @@
     <title>Neo-Rider</title>
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0618; font-family: system-ui, "Segoe UI", sans-serif; }
+      /* No text selection and no long-press callout/magnifier on mobile (CrazyGames rule) */
+      body { -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none;
+        -webkit-touch-callout: none; }
+      input, textarea { -webkit-user-select: text; -moz-user-select: text; -ms-user-select: text; user-select: text; }
       canvas { display: block; }
       /* Shown until the world is ready (src/game/appState.ts removes it) */
       #loading { position: fixed; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; color: #f0b4ff;

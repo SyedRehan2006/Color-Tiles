@@ -1,6 +1,6 @@
 # Car Color Tiles
 
-A multiplayer car party game for **Poki** (web). Cars race to the tile color called out on screen, the other tiles vanish, the platform shrinks each round, and the last car standing wins. Working title; the folder will be renamed once the game has a name.
+A multiplayer car party game for **CrazyGames** (web; first planned for Poki). Cars race to the tile color called out on screen, the other tiles vanish, the platform shrinks each round, and the last car standing wins. Working title; the folder will be renamed once the game has a name.
 
 **Read `docs/design-decisions.md` before any design or code work.** It holds every decision made so far, plus the suggestions that are still unconfirmed.
 
@@ -11,6 +11,7 @@ A multiplayer car party game for **Poki** (web). Cars race to the tile color cal
 - **Three.js** (rendering)
 - **Rapier** (physics)
 - **Colyseus** (multiplayer server, added later, not yet)
+- **Release build:** `npm run build:crazygames` → `dist-crazygames/` (relative paths; `RELEASE` in `src/build.ts`, values in `src/releaseConfig.ts`; was the Poki build). GitHub Pages deploys the same build. Every portal call goes through `src/platform/` (`platform.ts`: CrazyGames SDK or "none"); dev server: add `?sdk=crazygames` to run the SDK in local mode.
 
 ## How the user works
 

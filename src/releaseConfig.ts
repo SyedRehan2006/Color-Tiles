@@ -1,8 +1,8 @@
-// Exact values for the Poki build, copied from the browser's saved tuning (the settings, gameplay and visual panels)
-// on 2026-11-13. Only used when POKI is true (src/build.ts); the normal build keeps its own defaults + saved values.
-// To change the Poki game, edit the numbers here and run `npm run build:poki`.
+// Exact values for the release (CrazyGames) build, copied from the browser's saved tuning (the settings, gameplay and
+// visual panels) on 2026-11-13 (then the Poki build). Only used when RELEASE is true (src/build.ts); the normal build
+// keeps its own defaults + saved values. To change the release game, edit the numbers here and run `npm run build:crazygames`.
 
-export const POKI_SETTINGS = {
+export const RELEASE_SETTINGS = {
   roamTime: 5, firstRoundTime: 5, timeStep: 1, minRoundTime: 3, resultPause: 4, targetTiles: 4,
   shrinking: true, botCount: 8, botSkill: 5, botMix: 1, botRespawn: false, roundsPerRing: 1,
   director: false, shrinkEveryRound: true, startCoverage: 0.05, minCoverage: 0.04, levelTimeStep: 0.5,
@@ -15,7 +15,7 @@ export const POKI_SETTINGS = {
   fallenCamera: "orbit", eliminatedCamera: "orbit",
 } as const;
 
-export const POKI_VISUAL = {
+export const RELEASE_VISUAL = {
   neon: {
     brightness: 1.3, fillSoftness: 0.35, borderWidth: 0.035, borderColor: 0, rimWidth: 0.04, rimBrightness: 0.55,
     cornerRoundness: 0.05, sideColor: 329231, fakeGlow: false, bloomEnabled: true, bloomStrength: 0.15,

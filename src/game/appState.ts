@@ -6,14 +6,19 @@
 //   playing: a match runs
 //   paused:  the pause menu is up, the match is frozen
 // The end screen (game over / results) is not its own state: it shows while "playing" (overlayUp in main.ts).
+import { platform } from "../platform/platform";
+
 export type AppState = "loading" | "menu" | "playing" | "paused";
 
-// ---- Platform SDK hooks (P3 fills these in with the CrazyGames SDK) ----
+// ---- Platform SDK hooks (src/platform/platform.ts: CrazyGames' loadingStart() / loadingStop()) ----
 // sdkLoadingStart: called as soon as main.ts starts, before Rapier loads.
 // sdkLoadingStop:  called once the first frame of the world has been drawn (the menu is on screen).
-// Keep them empty here; P3 calls the SDK's loadingStart() / loadingStop() from them.
-export function sdkLoadingStart() {}
-export function sdkLoadingStop() {}
+export function sdkLoadingStart() {
+  platform.loadingStart();
+}
+export function sdkLoadingStop() {
+  platform.loadingStop();
+}
 
 // The minimal loading line in index.html (#loading). Hidden once the world is ready.
 export function hideLoadingLine() {

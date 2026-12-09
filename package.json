@@ -6,9 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "build:poki": "tsc && vite build --mode poki",
+    "build:crazygames": "tsc && vite build --mode crazygames",
     "preview": "vite preview",
-    "preview:poki": "vite preview --outDir dist-poki"
+    "preview:crazygames": "vite preview --mode crazygames --outDir dist-crazygames"
   },
   "devDependencies": {
     "@types/three": "^0.186.0",

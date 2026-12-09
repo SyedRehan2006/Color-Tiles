@@ -3,7 +3,8 @@
 // so Play starts a match without reloading anything. Unity comparison: a screen-space Canvas you enable/disable.
 // The look is the old menu's for now (the real menu style comes in P5).
 import { MODES, type GameMode } from "../game/mode";
-import { POKI } from "../build";
+import { RELEASE } from "../build";
+import { platform, type PlatformUser } from "../platform/platform";
 
 const STYLE = `
 .mm { position: fixed; inset: 0; z-index: 4; pointer-events: none; user-select: none; display: none;
@@ -25,6 +26,12 @@ const STYLE = `
 .mm-label { color: #f0b4ff; font-size: clamp(12px, 1vw, 15px); font-weight: 600; letter-spacing: 0.2em; opacity: 0.8; }
 .mm-hint { color: #ffe500; font-size: clamp(18px, 1.7vw, 26px); font-weight: 600; line-height: 1.55; margin-top: 10px; text-shadow: 0 0 10px rgba(255, 229, 0, 0.35); }
 .mm-hint b { display: inline-block; min-width: 3.6em; }
+.mm-user { position: absolute; top: 14px; right: 16px; display: flex; align-items: center; gap: 8px; color: #f0b4ff;
+  font-size: clamp(13px, 1.1vw, 16px); font-weight: 600; letter-spacing: 0.04em; text-shadow: 0 0 6px rgba(0, 0, 0, 0.6); }
+.mm-user img { width: 28px; height: 28px; border-radius: 50%; display: none; }
+.mm-login { pointer-events: auto; cursor: pointer; padding: 4px 10px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
+  color: #f0b4ff; background: rgba(20, 8, 40, 0.55); border: 1px solid rgba(240, 120, 255, 0.45); display: none; }
+.mm-login:hover { border-color: #f0b4ff; }
 @media (max-width: 700px) { .mm-side { left: 50%; top: auto; bottom: 8vh; transform: translateX(-50%); align-items: center; text-align: center; } }
 `;
 
@@ -46,14 +53,15 @@ export class MainMenu {
     this.root.className = "mm";
     this.root.innerHTML = `
       <h1>Neo-Rider</h1>
+      <div class="mm-user"><img alt=""><span class="mm-name"></span><button type="button" class="mm-login">LOG IN</button></div>
       <div class="mm-side">
         <div class="mm-label">MODE</div>
         <div class="mm-modes"></div>
         <button type="button" class="mm-play">Play</button>
         <div class="mm-hint">
-          <div><b>W</b> Accelerate</div>
-          <div><b>S</b> Brake / Reverse</div>
-          <div><b>A D</b> Steer</div>
+          <div><b data-keys="KeyW">W</b> Accelerate</div>
+          <div><b data-keys="KeyS">S</b> Brake / Reverse</div>
+          <div><b data-keys="KeyA KeyD">A D</b> Steer</div>
           <div><b>Space</b> Handbrake / Drift</div>
           <div><b>Shift</b> Jump</div>
         </div>
@@ -68,7 +76,7 @@ export class MainMenu {
       b.className = "mm-mode";
       b.classList.toggle("on", m.id === current);
       b.textContent = m.name;
-      if (POKI && !m.release) {
+      if (RELEASE && !m.release) {
         b.disabled = true;
         b.innerHTML = `${m.name}<small>COMING SOON</small>`;
       }
@@ -85,6 +93,26 @@ export class MainMenu {
       cb.onPlay();
     });
 
+    // Player name (top-right; P5 restyles it): the CrazyGames username, or a guest name. A small login button
+    // for guests when the portal has accounts, never the main button.
+    const img = this.root.querySelector<HTMLImageElement>(".mm-user img")!;
+    const name = this.root.querySelector<HTMLSpanElement>(".mm-name")!;
+    const login = this.root.querySelector<HTMLButtonElement>(".mm-login")!;
+    login.addEventListener("click", () => {
+      login.blur();
+      void platform.showLogin();
+    });
+    const showUser = (u: PlatformUser) => {
+      name.textContent = u.name;
+      img.style.display = u.avatarUrl ? "block" : "none";
+      if (u.avatarUrl) img.src = u.avatarUrl;
+      login.style.display = platform.canLogin() ? "block" : "none";
+    };
+    platform.onUser(showUser);
+    void platform.ready.then(() => showUser(platform.user)); // the login button appears once the SDK is ready
+
+    void showRealKeys(this.root);
+
     document.body.appendChild(this.root);
   }
 
@@ -94,5 +122,22 @@ export class MainMenu {
 
   hide() {
     this.root.classList.remove("show");
+  }
+}
+
+// The game reads physical keys (e.code), so on AZERTY the keys in the W/A/S/D spots are Z/Q/S/D. Show the
+// letters printed on the player's own keyboard where the browser can tell (Chrome/Edge: navigator.keyboard);
+// elsewhere the hints stay WASD.
+async function showRealKeys(root: HTMLElement) {
+  const kb = (navigator as Navigator & { keyboard?: { getLayoutMap?: () => Promise<Map<string, string>> } }).keyboard;
+  if (!kb?.getLayoutMap) return;
+  try {
+    const map = await kb.getLayoutMap();
+    for (const el of root.querySelectorAll<HTMLElement>("[data-keys]")) {
+      const keys = el.dataset.keys!.split(" ").map((code) => map.get(code)?.toUpperCase());
+      if (keys.every((k) => k)) el.textContent = keys.join(" ");
+    }
+  } catch {
+    // not allowed here (e.g. inside some cross-origin iframes): keep WASD
   }
 }

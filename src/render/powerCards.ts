@@ -237,7 +237,7 @@ function canvasOf(kind: PowerKind) {
 }
 
 // Dev server only: local reference images instead of our cards, to compare looks (Settings, Power-ups,
-// "Pickup card art"). They live in dev-art/powerups/ (git-ignored) and are never in a build: in the Poki
+// "Pickup card art"). They live in dev-art/powerups/ (git-ignored) and are never in a build: in the release
 // and production builds import.meta.env.DEV is false, so this is always off there.
 export const testArt = () => import.meta.env.DEV && settings.blurCardArt === "test images";
 const TEST_ASPECT = 150 / 113;

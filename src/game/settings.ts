@@ -1,7 +1,7 @@
 // Tunable game settings, edited live from the settings panel (src/ui/settingsPanel.ts).
 // No Three.js or DOM code here except the localStorage save, which is wrapped in try/catch.
-import { POKI } from "../build";
-import { POKI_SETTINGS } from "../pokiConfig";
+import { RELEASE } from "../build";
+import { RELEASE_SETTINGS } from "../releaseConfig";
 import { readModeSave, storageKey } from "./mode";
 
 export interface RoundSettings {
@@ -379,7 +379,7 @@ export function roundTime(s: RoundSettings, round: number) {
 const STORAGE_KEY = "car-color-tiles-settings";
 
 export function saveSettings() {
-  if (POKI) return; // the Poki build never stores or reads settings
+  if (RELEASE) return; // the release build never stores or reads settings
   try {
     localStorage.setItem(storageKey(STORAGE_KEY), JSON.stringify(settings)); // one save per game mode
   } catch {
@@ -388,9 +388,9 @@ export function saveSettings() {
 }
 
 export function loadSettings() {
-  if (POKI) {
-    // Poki build: the exact values in src/pokiConfig.ts, never anything saved in the browser
-    Object.assign(settings, POKI_SETTINGS);
+  if (RELEASE) {
+    // Release build: the exact values in src/releaseConfig.ts, never anything saved in the browser
+    Object.assign(settings, RELEASE_SETTINGS);
     return;
   }
   try {

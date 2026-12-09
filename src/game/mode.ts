@@ -1,4 +1,4 @@
-import { POKI } from "../build";
+import { RELEASE } from "../build";
 
 // Game modes. The main menu's mode selector picks one; main.ts reads it from the URL (?mode=blur).
 // The mode is decided when the page loads, so switching to another mode reloads the page with its ?mode=.
@@ -21,7 +21,7 @@ const isMode = (v: unknown): v is GameMode => MODES.some((m) => m.id === v);
 export function modeFromUrl(): GameMode {
   const m = new URLSearchParams(location.search).get("mode");
   if (!isMode(m)) return "tiles";
-  if (POKI && !MODES.some((info) => info.id === m && info.release)) return "tiles";
+  if (RELEASE && !MODES.some((info) => info.id === m && info.release)) return "tiles";
   return m;
 }
 

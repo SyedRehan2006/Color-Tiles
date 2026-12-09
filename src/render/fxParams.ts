@@ -313,7 +313,7 @@ export const CARFX_DEFAULTS: CarFxParams = {
   brakeLights: true, brakeFlare: 2.6, brakeGlow: 0.65,
   headGlow: true, headGlowStrength: 0.22, headGlowLength: 5, headGlowWidth: 3.2, headGlowColor: 0xffe6c4,
   // The two "try once" effects are on here (dev and the normal build) so they can be judged; the release
-  // build switches them off in pokiConfig.ts until they are kept.
+  // build switches them off in releaseConfig.ts until they are kept.
   trails: true, trailMinSpeed: 22, trailTime: 0.22, trailWidth: 0.07, trailBrightness: 1.6, trailCarColor: false,
   pops: true, popSize: 0.32, popBrightness: 1.6, popLaunchSpeed: 6, popLiftSpeed: 25,
   impact: true, impactCount: 40, impactFullSpeed: 25, impactSpeed: 9, impactSize: 0.14, impactBrightness: 2.5,

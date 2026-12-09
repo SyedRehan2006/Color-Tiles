@@ -24,10 +24,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build:poki
+      - run: npm run build:crazygames
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist-poki
+          path: dist-crazygames
 
   deploy:
     needs: build

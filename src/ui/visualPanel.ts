@@ -7,8 +7,8 @@ import { boostfx, type BoostFxParams, carfx, type CarFxParams, dartfx, type Dart
 import { scenery, type SceneryParams } from "../render/sceneryParams";
 import { CAMERA_PARAMS } from "../render/chaseCamera";
 import { BAKED_CONFIG } from "../render/bakedConfig";
-import { POKI } from "../build";
-import { POKI_VISUAL } from "../pokiConfig";
+import { RELEASE } from "../build";
+import { RELEASE_VISUAL } from "../releaseConfig";
 import { modeFromUrl, readModeSave, storageKey } from "../game/mode";
 import { GLASS } from "../render/glassArena";
 import { onThemeSwitch } from "../game/settings";
@@ -202,8 +202,8 @@ function applyConfig(c: Partial<VisualConfig>) {
 
 // Call once at startup, before the first applyLook()
 export function loadVisualConfig() {
-  if (POKI) {
-    applyConfig(POKI_VISUAL as unknown as Partial<VisualConfig>); // Poki build: exact values from src/pokiConfig.ts, never saved tuning
+  if (RELEASE) {
+    applyConfig(RELEASE_VISUAL as unknown as Partial<VisualConfig>); // Release build: exact values from src/releaseConfig.ts, never saved tuning
     return;
   }
   try {

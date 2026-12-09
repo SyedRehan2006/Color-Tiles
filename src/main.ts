@@ -29,7 +29,7 @@ import { Hud } from "./ui/hud";
 import { SettingsPanel } from "./ui/settingsPanel";
 import { GameplayPanel } from "./ui/gameplayPanel";
 import { Menus } from "./ui/menus";
-import { POKI } from "./build";
+import { RELEASE } from "./build";
 import { loadSettings, settings } from "./game/settings";
 import { audio } from "./audio/audio";
 import { sfx } from "./audio/sfx";
@@ -51,6 +51,7 @@ import { cardColor } from "./render/powerCards";
 import { type AppState, hideLoadingLine, sdkLoadingStart, sdkLoadingStop } from "./game/appState";
 import { MainMenu } from "./ui/mainMenu";
 import { CAMERA_PARAMS } from "./render/chaseCamera";
+import { initPlatform, platform as portal } from "./platform/platform"; // "portal": main.ts already has a tile "platform"
 
 // Which mode this page was opened with (?mode=blur). Blur: one big glass platform, no tiles or rounds.
 const MODE = modeFromUrl();
@@ -58,10 +59,12 @@ const BLUR = MODE === "blur";
 
 // What the page is doing: loading, main menu, a match, paused (src/game/appState.ts)
 let appState: AppState = "loading";
-sdkLoadingStart(); // P3: the platform SDK's loadingStart()
+void initPlatform(); // CrazyGames SDK or none (src/platform/platform.ts), loads alongside Rapier
+sdkLoadingStart(); // the platform SDK's loadingStart() (sent once the SDK is ready)
 
-// Rapier is WebAssembly: it must finish loading before we use it
-await RAPIER.init();
+// Rapier is WebAssembly: it must finish loading before we use it. The SDK gets up to 3 s more, so it is
+// ready while we load (CrazyGames measures the loading); if it is slower, the game starts without it.
+await Promise.all([RAPIER.init(), portal.whenReady(3000)]);
 
 // Renderer: creates the <canvas> and draws to it
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -178,17 +181,17 @@ installButtonClicks(() => sfx.click());
 mountMuteButton(156); // speaker button under the pause button (M toggles it too)
 music.play();
 const carAudio = new CarAudio(); // engine hums and tire squeal
-// The three tuning panels are left out of the Poki build
-if (!POKI) {
+// The three tuning panels are left out of the release build
+if (!RELEASE) {
   // Gear button, bottom right: the second function runs when the platform settings change
   new SettingsPanel((show) => hud.setTimerVisible(show), () => applyPlatformSettings(), () => applyVisuals());
   // Sliders button, bottom right: tuning of the difficulty director (shrinking, target tiles, timer, sudden death)
   if (!BLUR) new GameplayPanel(); // all of it tunes the tile rounds
 }
 // Palette button, bottom right: live tuning of the cyberpunk 2 look (tiles, glow, sky)
-const visualPanel = POKI ? null : new VisualPanel(() => applyLook());
+const visualPanel = RELEASE ? null : new VisualPanel(() => applyLook());
 // Dev server only: power-up cards on the left, each opening that power-up's own tuning panel (cyberpunk 7)
-if (import.meta.env.DEV && BLUR && !POKI) new PowerPanel(() => applyLook(), () => applyPlatformSettings());
+if (import.meta.env.DEV && BLUR && !RELEASE) new PowerPanel(() => applyLook(), () => applyPlatformSettings());
 const rounds = new RoundController(tileGrid, settings);
 rounds.onTilesVanish = (tiles, ring) => {
   platform.vanish(tiles);
@@ -572,11 +575,13 @@ function showEnd(title: string, text: string) {
   const first = !overlayUp;
   if (title === "YOU WIN!") sfx.win();
   else if (first) sfx.lose();
+  if (title === "YOU WIN!" && first) portal.happytime(); // CrazyGames' celebration, wins only
   if (matchOver) music.setIntensity(0.1); // calm music under the end screen
   overlayUp = true;
   lastEnd.title = title;
   lastEnd.text = text;
   hud.showGameOver(text, restartMatch, title);
+  reportGameplay(); // the end screen is not gameplay
 }
 
 // Rounds you lived through (a fall in the roam comes after the round it follows)
@@ -660,6 +665,7 @@ function restartMatch() {
   lastTargets = 0;
   justOut.length = 0;
   if (!BLUR) rounds.start(); // Blur mode has no rounds (yet)
+  reportGameplay(); // Play again from the end screen: gameplay again
 }
 
 // Shared by a new match and the main menu: all tiles back and reshuffled, every car dropped onto a tile
@@ -726,23 +732,45 @@ function applyPlatformSettings() {
 const MENU_MUSIC = 0.45; // music intensity in the main menu
 const MENU_BLEND_TIME = 0.8; // s: Play blends the camera from the menu shot to the chase camera (P6: the real swoop)
 
+// Tell the platform whether a match is being played: yes while "playing" without the end screen. The menu
+// (and later the drivable menu), the pause menu and the end screen are not gameplay. Only changes are sent.
+function reportGameplay() {
+  if (appState === "playing" && !overlayUp) portal.gameplayStart();
+  else portal.gameplayStop();
+}
+
 function startPlaying() {
   appState = "playing";
   menus.hideAll();
   last = performance.now(); // no catch-up for the time spent paused
+  reportGameplay();
 }
 function pauseGame() {
   if (appState !== "playing" || overlayUp) return;
   appState = "paused";
   menus.showPause();
+  reportGameplay();
 }
+
+// Video ads (src/platform/platform.ts; placed in #9): an ad pauses a running match and resumes it after,
+// on "finished" and on "error" alike. The platform force-mutes the audio while it runs.
+let adPausedMatch = false;
+portal.onAdStart(() => {
+  adPausedMatch = appState === "playing" && !overlayUp;
+  if (adPausedMatch) pauseGame();
+});
+portal.onAdEnd(() => {
+  if (adPausedMatch && appState === "paused") startPlaying();
+  adPausedMatch = false;
+});
+portal.onForcedMute((m) => audio.setForcedMute(m)); // CrazyGames' mute switch and ads, on top of our own mute
 
 // Main menu -> a match, on the same page (no reload: the world, shaders and Rapier stay loaded)
 function play() {
   if (appState !== "menu") return;
   mainMenu.hide();
   hud.setVisible(true);
-  if (!POKI) debugText.style.display = "";
+  if (!RELEASE) debugText.style.display = "";
   touch.setActive(true);
   // The camera starts where the menu shot is and blends into the chase camera
   blendFromPos.copy(camera.position);
@@ -765,11 +793,12 @@ function toMenu() {
   menuAngle = Math.atan2(camera.position.z, camera.position.x);
   blendLeft = 0;
   mainMenu.show();
+  reportGameplay(); // the menu is not gameplay
 }
 
 // Dev only: other modes reload the page (the mode is decided at load). The release build can't pick them.
 function pickMode(mode: GameMode) {
-  if (POKI) return;
+  if (RELEASE) return;
   const url = new URL(location.href);
   if (mode === "tiles") url.searchParams.delete("mode");
   else url.searchParams.set("mode", mode);
@@ -791,12 +820,13 @@ hud.onMenu = toMenu; // the end screen's Menu button
 
 window.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
-  if (appState === "loading") return;
+  if (appState === "loading" || portal.adPlaying) return; // no keys while a video ad runs
   if (appState === "menu") {
     if ((e.code === "Enter" || e.code === "NumpadEnter") && !e.repeat) play();
     return;
   }
-  if (e.code === "Escape" || e.code === "KeyP") {
+  // P pauses. Not Escape: on CrazyGames it exits fullscreen (a portal rule)
+  if (e.code === "KeyP") {
     if (e.repeat) return;
     if (appState === "playing") pauseGame();
     else startPlaying();
@@ -837,7 +867,7 @@ const input = {
 const debugText = document.createElement("pre");
 debugText.style.cssText =
   "position:fixed;top:8px;left:8px;margin:0;color:#fff;font:14px monospace;text-shadow:0 0 3px #000;pointer-events:none";
-if (!POKI) document.body.appendChild(debugText);
+if (!RELEASE) document.body.appendChild(debugText);
 let jumpCount = 0;
 
 const FIXED_DT = 1 / 60;
@@ -1273,7 +1303,7 @@ function animate() {
   synthWorld.update(frameDt, now / 1000);
   hud.setTime(rounds.timeLeft, rounds.state === "running");
 
-  if (!POKI) debugText.textContent =
+  if (!RELEASE) debugText.textContent =
     `throttle  ${lastDrive.throttle}\n` +
     `steer     ${lastDrive.steer}\n` +
     `handbrake ${lastDrive.handbrake}\n` +
@@ -1323,6 +1353,7 @@ if (import.meta.env.DEV) {
     play,
     toMenu,
     pause: pauseGame,
+    showEnd, // e.g. __app.showEnd("YOU WIN!", "test") to check happytime
     state: () => appState,
     info: () => ({ geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? 0 }),
   };

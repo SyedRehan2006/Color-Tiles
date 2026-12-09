@@ -1,6 +1,6 @@
 # #7 CrazyGames SDK Integration
 
-Status: **designed, closed 2026-12-08.** No code yet. Ads are designed in #9 Monetization. SDK facts: `00_crazygames-research.md` section 4.
+Status: **designed, closed 2026-12-08. Built in P3 (2026-12-09):** `src/platform/` (`platform.ts` wrapper + `crazygames.ts` / `none.ts`), `npm run build:crazygames`, all non-ad touchpoints wired, ads ready but not placed, compliance fixes done. Ads are designed in #9 Monetization. SDK facts: `00_crazygames-research.md` section 4.
 
 ## How it is built: one "platform" layer
 

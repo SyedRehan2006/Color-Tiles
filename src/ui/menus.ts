@@ -50,7 +50,7 @@ export class Menus {
     this.pauseButton = document.createElement("button");
     this.pauseButton.className = "mn-pausebtn";
     this.pauseButton.textContent = "II";
-    this.pauseButton.title = "Pause (Esc)";
+    this.pauseButton.title = "Pause (P)";
     this.pauseButton.addEventListener("click", cb.onPause);
 
     document.body.append(this.pause, this.pauseButton);

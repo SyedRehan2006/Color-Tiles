@@ -76,6 +76,7 @@ class AudioEngine {
   private waiting: (() => void)[] = [];
   private lastPlayed = new Map<string, number>();
   private unlocked = false;
+  private forced = false; // the platform says "be silent" (CrazyGames mute switch, an ad), on top of the player's mute
 
   get running() {
     return this.ctx !== null && this.ctx.state === "running";
@@ -90,16 +91,21 @@ class AudioEngine {
     return prefs.sfx;
   }
 
-  /** Listen for the first key press / click / touch, then start the audio. Call once per page. */
+  /**
+   * Listen for key presses / clicks / touches and start the audio on the first one. Call once per page.
+   * The listeners stay: iOS puts the AudioContext in an "interrupted" state after a phone call or time in the
+   * background, and it can only be resumed inside a tap or key handler. So every input resumes it when it
+   * isn't running (a visibility listener alone is not enough).
+   */
   install() {
     const events = ["pointerdown", "keydown", "touchend"] as const;
     const go = () => {
-      this.unlock();
-      if (this.running) for (const e of events) window.removeEventListener(e, go, true);
+      if (document.hidden) return;
+      if (!this.ctx || this.ctx.state !== "running") this.unlock();
     };
     for (const e of events) window.addEventListener(e, go, true);
 
-    // Silence when the tab is hidden (Poki requires this), pick up again when it is shown
+    // Silence when the tab is hidden (a portal rule: Poki and CrazyGames both ask for it), pick up again when it is shown
     document.addEventListener("visibilitychange", () => {
       if (!this.ctx || !this.unlocked) return;
       if (document.hidden) void this.ctx.suspend();
@@ -140,7 +146,7 @@ class AudioEngine {
     comp.release.value = 0.2;
     comp.connect(ctx.destination);
     this.master = ctx.createGain();
-    this.master.gain.value = prefs.muted ? 0 : 1;
+    this.master.gain.value = prefs.muted || this.forced ? 0 : 1;
     this.master.connect(comp);
 
     this.sfxBus = ctx.createGain();
@@ -168,7 +174,15 @@ class AudioEngine {
   setMuted(m: boolean) {
     prefs.muted = m;
     savePrefs();
-    if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 1, this.ctx.currentTime, 0.03);
+    this.applyMute();
+  }
+  /** The platform's mute (forcedMute in src/platform/platform.ts): silent while set, whatever the player's setting */
+  setForcedMute(m: boolean) {
+    this.forced = m;
+    this.applyMute();
+  }
+  private applyMute() {
+    if (this.ctx) this.master.gain.setTargetAtTime(prefs.muted || this.forced ? 0 : 1, this.ctx.currentTime, 0.03);
   }
   toggleMuted() {
     this.setMuted(!prefs.muted);
