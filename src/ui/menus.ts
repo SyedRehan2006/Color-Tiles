@@ -1,5 +1,5 @@
 // Pause menu and the pause button (plain HTML over the canvas, like the HUD).
-// The main menu is its own page (index.html + src/menu.ts).
+// The main menu is src/ui/mainMenu.ts, an overlay on the same page.
 import { createVolumeSliders } from "../audio/audioUi";
 
 const STYLE = `
@@ -26,7 +26,7 @@ export interface MenuCallbacks {
   onPause: () => void; // the small pause button during play
   onResume: () => void; // pause menu: Resume
   onRestart: () => void; // pause menu: Restart match
-  onQuitToMenu: () => void; // pause menu: Main menu (leaves for the menu page)
+  onQuitToMenu: () => void; // pause menu: Main menu (back to the menu overlay, no reload)
 }
 
 export class Menus {
@@ -69,9 +69,10 @@ export class Menus {
     this.pauseButton.style.display = "none";
   }
 
-  // Back to the game: hide both menus, show the pause button
-  hideAll() {
+  // Back to the game: hide the pause menu, show the pause button.
+  // pauseButton false: also hide the pause button (in the main menu there is nothing to pause).
+  hideAll(pauseButton = true) {
     this.pause.classList.remove("show");
-    this.pauseButton.style.display = "";
+    this.pauseButton.style.display = pauseButton ? "" : "none";
   }
 }

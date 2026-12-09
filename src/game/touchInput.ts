@@ -50,19 +50,33 @@ export class TouchInput {
     window.addEventListener("blur", () => this.releaseAll());
   }
 
+  // False in the main menu: the controls only show during a match (main.ts switches this)
+  private active = true;
+
   private visible() {
     const m = settings.touchControls;
-    return m === "on" || (m === "auto" && isCoarse());
+    return this.active && (m === "on" || (m === "auto" && isCoarse()));
   }
 
-  // Call once per physics tick. Rebuilds the layout when a touch setting changed.
-  read(): DriveInput {
+  setActive(on: boolean) {
+    this.active = on;
+    this.refresh();
+  }
+
+  // Rebuild the layout when a touch setting (or active) changed. Returns whether the controls show.
+  private refresh() {
     const show = this.visible();
     const key = `${show}|${settings.touchSteer}|${settings.touchPedals}|${this.combat}`;
     if (key !== this.builtKey) {
       this.builtKey = key;
       this.build(show, settings.touchSteer, settings.touchPedals);
     }
+    return show;
+  }
+
+  // Call once per physics tick. Rebuilds the layout when a touch setting changed.
+  read(): DriveInput {
+    const show = this.refresh();
     if (!show) return { throttle: 0, steer: 0, handbrake: false, jumpPressed: false };
 
     const pedals: Pedals = settings.touchPedals;

@@ -2,10 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Neo-Rider</title>
+    <!-- Old link: the game used to live here. Menu and game are one page now (index.html); keep the query (?mode=, dev params). -->
+    <!-- Dev server only: this file is not in the build (vite.config.ts) -->
+    <script>
+      location.replace("index.html" + location.search + location.hash);
+    </script>
   </head>
-  <body>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+  <body></body>
 </html>

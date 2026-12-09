@@ -26,6 +26,8 @@ const STYLE = `
 .hud-over button { pointer-events: auto; margin-top: 8px; padding: 14px 36px; font-size: 22px; font-weight: 800; border: 0; border-radius: 14px;
   background: #ffd23f; color: #222; cursor: pointer; box-shadow: 0 4px 0 rgba(0,0,0,0.35); }
 .hud-over button:hover { background: #ffe066; }
+.hud-over button.hud-over-menu { margin-top: 0; padding: 10px 30px; font-size: 18px; background: rgba(255,255,255,0.15); color: #fff; }
+.hud-over button.hud-over-menu:hover { background: rgba(255,255,255,0.28); }
 .hud-over small { opacity: 0.7; font-size: 14px; }
 .hud-notice { position: absolute; top: 92px; left: 50%; transform: translateX(-50%); padding: 6px 16px; border-radius: 12px; white-space: nowrap;
   background: rgba(20, 24, 40, 0.7); color: #fff; font-size: 18px; font-weight: 800; letter-spacing: 2px; opacity: 0; }
@@ -60,6 +62,9 @@ export class Hud {
   private spectate: HTMLDivElement;
   private spectateTime: HTMLDivElement;
   private spectateKey = "";
+  private root: HTMLDivElement;
+  // End screen: the "Menu" button (back to the main menu). Set by main.ts.
+  onMenu: () => void = () => {};
 
   constructor() {
     const style = document.createElement("style");
@@ -67,6 +72,7 @@ export class Hud {
     document.head.appendChild(style);
 
     const root = document.createElement("div");
+    this.root = root;
     root.className = "hud";
     root.innerHTML = `
       <div class="hud-top">
@@ -83,10 +89,12 @@ export class Hud {
       <div class="hud-over">
         <h1 class="hud-over-title">GAME OVER</h1>
         <p class="hud-over-text"></p>
-        <button type="button">PLAY AGAIN</button>
+        <button type="button" class="hud-over-again">PLAY AGAIN</button>
+        <button type="button" class="hud-over-menu">MENU</button>
         <small>or press Enter</small>
       </div>`;
     document.body.appendChild(root);
+    root.querySelector(".hud-over-menu")!.addEventListener("click", () => this.onMenu());
 
     this.swatch = root.querySelector(".hud-swatch")!;
     this.label = root.querySelector(".hud-label")!;
@@ -102,7 +110,12 @@ export class Hud {
     this.over = root.querySelector(".hud-over")!;
     this.overText = root.querySelector(".hud-over-text")!;
     this.overTitle = root.querySelector(".hud-over-title")!;
-    this.overButton = root.querySelector(".hud-over button")!;
+    this.overButton = root.querySelector(".hud-over-again")!;
+  }
+
+  // The whole HUD on or off (off in the main menu, on in a match)
+  setVisible(visible: boolean) {
+    this.root.style.display = visible ? "" : "none";
   }
 
   // The "SPECTATING" pill under the top bar. `show` false hides it. `respawnIn` is whole seconds until

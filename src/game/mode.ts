@@ -1,40 +1,28 @@
-// Game modes. The main menu picks one and opens game.html?mode=<id>; main.ts reads it from the URL.
+import { POKI } from "../build";
+
+// Game modes. The main menu's mode selector picks one; main.ts reads it from the URL (?mode=blur).
+// The mode is decided when the page loads, so switching to another mode reloads the page with its ?mode=.
 // Unity comparison: like passing a scene parameter through a static class before LoadScene.
 //   tiles: the color-tile party game (rounds, vanishing tiles, shrinking, lives).
 //   blur:  free driving on one huge glass platform between the mountains. Same cars, driving, falling
 //          and effects, no tiles and no rounds yet (docs/mechanics/06_blur_mode.md).
 export type GameMode = "tiles" | "blur";
 
-export const MODES: { id: GameMode; name: string }[] = [
-  { id: "tiles", name: "Color Tiles" },
-  { id: "blur", name: "Blur" }, // working name
+// release: playable in the release build. The others show as "coming soon" there (docs/release/04_ui-redesign.md #4).
+export const MODES: { id: GameMode; name: string; release: boolean }[] = [
+  { id: "tiles", name: "Color Tiles", release: true },
+  { id: "blur", name: "Blur", release: false }, // working name
 ];
-
-const STORAGE_KEY = "neo-rider-mode"; // the menu remembers the last mode you picked
 
 const isMode = (v: unknown): v is GameMode => MODES.some((m) => m.id === v);
 
-// The mode this game page was opened with (no or unknown ?mode= means the tile game)
+// The mode this page was opened with (no or unknown ?mode= means the tile game).
+// The release build only has the modes marked release, whatever the URL says.
 export function modeFromUrl(): GameMode {
   const m = new URLSearchParams(location.search).get("mode");
-  return isMode(m) ? m : "tiles";
-}
-
-export function loadMenuMode(): GameMode {
-  try {
-    const m = localStorage.getItem(STORAGE_KEY);
-    return isMode(m) ? m : "tiles";
-  } catch {
-    return "tiles";
-  }
-}
-
-export function saveMenuMode(mode: GameMode) {
-  try {
-    localStorage.setItem(STORAGE_KEY, mode);
-  } catch {
-    // storage blocked (private mode, iframe rules): the menu just forgets
-  }
+  if (!isMode(m)) return "tiles";
+  if (POKI && !MODES.some((info) => info.id === m && info.release)) return "tiles";
+  return m;
 }
 
 // Every mode keeps its own copy of the panel tuning (settings, gameplay, visual, camera).

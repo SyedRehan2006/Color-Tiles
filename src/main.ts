@@ -35,7 +35,7 @@ import { sfx } from "./audio/sfx";
 import { music } from "./audio/music";
 import { CarAudio } from "./audio/carAudio";
 import { installButtonClicks, mountMuteButton } from "./audio/audioUi";
-import { BLUR_TILE, blurCells, modeFromUrl } from "./game/mode";
+import { BLUR_TILE, blurCells, modeFromUrl, type GameMode } from "./game/mode";
 import { groundAt, setGround } from "./game/ground";
 import { createGlassArena } from "./render/glassArena";
 import { Combat, type CombatEvent } from "./game/combat";
@@ -47,9 +47,17 @@ import { C7Darts } from "./render/c7Darts";
 import { c7cam, dartfx } from "./render/fxParams";
 import { CAR_PARAMS } from "./game/carController";
 import { cardColor } from "./render/powerCards";
+import { type AppState, hideLoadingLine, sdkLoadingStart, sdkLoadingStop } from "./game/appState";
+import { MainMenu } from "./ui/mainMenu";
+import { CAMERA_PARAMS } from "./render/chaseCamera";
 
-// Which mode the menu opened (game.html?mode=blur). Blur: one big glass platform, no tiles or rounds.
-const BLUR = modeFromUrl() === "blur";
+// Which mode this page was opened with (?mode=blur). Blur: one big glass platform, no tiles or rounds.
+const MODE = modeFromUrl();
+const BLUR = MODE === "blur";
+
+// What the page is doing: loading, main menu, a match, paused (src/game/appState.ts)
+let appState: AppState = "loading";
+sdkLoadingStart(); // P3: the platform SDK's loadingStart()
 
 // Rapier is WebAssembly: it must finish loading before we use it
 await RAPIER.init();
@@ -639,19 +647,7 @@ function restartMatch() {
   }
   overlayUp = false;
   hud.hideGameOver();
-  tumbleFloor.clear();
-  edgeFx.clear();
-  tileGrid.resetPlatform(); // the rings that fell come back
-  tileGrid.shuffleColors();
-  platform.rebuild();
-  for (const r of racers) {
-    r.reset();
-    r.fallen = true; // not standing anywhere yet, so old positions don't count when spreading the drops
-  }
-  const used: number[] = [];
-  quietDrops = true;
-  for (const r of racers) dropAt(r, used);
-  quietDrops = false;
+  resetArena();
   sfx.matchStart();
   music.setIntensity(0.3);
   hud.setLives(MAX_LIVES, MAX_LIVES);
@@ -664,7 +660,53 @@ function restartMatch() {
   if (!BLUR) rounds.start(); // Blur mode has no rounds (yet)
 }
 
+// Shared by a new match and the main menu: all tiles back and reshuffled, every car dropped onto a tile
+function resetArena() {
+  tumbleFloor.clear();
+  edgeFx.clear();
+  tireFx.fadeAll(); // no skid marks left over from the last match
+  tileGrid.resetPlatform(); // the rings that fell come back
+  tileGrid.shuffleColors();
+  platform.rebuild();
+  for (const r of racers) {
+    r.reset();
+    r.fallen = true; // not standing anywhere yet, so old positions don't count when spreading the drops
+  }
+  const used: number[] = [];
+  quietDrops = true;
+  for (const r of racers) dropAt(r, used);
+  quietDrops = false;
+}
+
+// The main menu's world: no match runs. The cars are dropped onto the platform and stay parked there
+// (menuTick), nothing counts falls or lives, the rounds and the combat are stopped, the slow-mo is reset.
+function parkForMenu() {
+  matchOver = true; // the match logic (rounds, lives, the Blur timer) treats the match as over
+  if (BLUR) {
+    fighting = cardsOnly = combatRun = false;
+    combat.active = false;
+    c7.reset(combat.fighters);
+    c7darts.clear();
+    combatFx!.clear();
+    combatFx!.setVisible(false);
+    c7fx.setVisible(false);
+    blurHud!.hideResults();
+    blurHud!.setVisible(false);
+  }
+  overlayUp = false;
+  hud.hideGameOver();
+  hud.setSpectate(false, null);
+  resetArena();
+  followed = player;
+  slowLeft = 0;
+  timeScale = 1;
+  accumulator = 0;
+  justOut.length = 0;
+  music.setIntensity(MENU_MUSIC);
+}
+
 // The settings panel changed the platform or the number of bots: rebuild and start over
+// (in the main menu: rebuild and park the cars again, the match starts on Play)
 function applyPlatformSettings() {
   if (BLUR) {
     tileGrid.configure(blurCells(settings.blurSize), BLUR_TILE, 2);
@@ -672,22 +714,64 @@ function applyPlatformSettings() {
   }
   else tileGrid.configure(settings.gridSize, settings.tileSize, settings.colorCount);
   buildRacers();
-  restartMatch(); // also rebuilds the platform visuals
+  if (appState === "menu") parkForMenu(); // also rebuilds the platform visuals
+  else restartMatch(); // also rebuilds the platform visuals
   fitShadow();
 }
 
-// Game state: the game only simulates while "playing". The main menu is its own page (index.html).
-let gameState: "playing" | "paused" = "playing";
+// ---- App states (src/game/appState.ts): the game only simulates a match while "playing" ----
+const MENU_MUSIC = 0.45; // music intensity in the main menu
+const MENU_BLEND_TIME = 0.8; // s: Play blends the camera from the menu shot to the chase camera (P6: the real swoop)
 
 function startPlaying() {
-  gameState = "playing";
+  appState = "playing";
   menus.hideAll();
   last = performance.now(); // no catch-up for the time spent paused
 }
 function pauseGame() {
-  if (gameState !== "playing" || overlayUp) return;
-  gameState = "paused";
+  if (appState !== "playing" || overlayUp) return;
+  appState = "paused";
   menus.showPause();
+}
+
+// Main menu -> a match, on the same page (no reload: the world, shaders and Rapier stay loaded)
+function play() {
+  if (appState !== "menu") return;
+  mainMenu.hide();
+  hud.setVisible(true);
+  if (!POKI) debugText.style.display = "";
+  touch.setActive(true);
+  // The camera starts where the menu shot is and blends into the chase camera
+  blendFromPos.copy(camera.position);
+  blendFromQuat.copy(camera.quaternion);
+  blendLeft = MENU_BLEND_TIME;
+  restartMatch();
+  startPlaying();
+}
+
+// A match (or the pause menu, or the end screen) -> the main menu, without a reload
+function toMenu() {
+  if (appState === "menu") return; // (from "loading" too: that is how the page starts)
+  appState = "menu";
+  menus.hideAll(false); // no pause button in the menu
+  hud.setVisible(false);
+  debugText.style.display = "none";
+  touch.setActive(false);
+  parkForMenu();
+  // Start the menu orbit from where the camera is, so the view drifts on instead of cutting
+  menuAngle = Math.atan2(camera.position.z, camera.position.x);
+  blendLeft = 0;
+  mainMenu.show();
+}
+
+// Dev only: other modes reload the page (the mode is decided at load). The release build can't pick them.
+function pickMode(mode: GameMode) {
+  if (POKI) return;
+  const url = new URL(location.href);
+  if (mode === "tiles") url.searchParams.delete("mode");
+  else url.searchParams.set("mode", mode);
+  url.searchParams.delete("play");
+  location.href = url.toString();
 }
 
 const menus = new Menus({
@@ -697,24 +781,28 @@ const menus = new Menus({
     restartMatch();
     startPlaying();
   },
-  onQuitToMenu: () => {
-    location.href = "index.html"; // the menu page (relative, so it works under the /Color-Tiles/ base path)
-  },
+  onQuitToMenu: toMenu,
 });
+const mainMenu = new MainMenu(MODE, { onPlay: play, onPickMode: pickMode });
+hud.onMenu = toMenu; // the end screen's Menu button
 
 window.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
+  if (appState === "loading") return;
+  if (appState === "menu") {
+    if ((e.code === "Enter" || e.code === "NumpadEnter") && !e.repeat) play();
+    return;
+  }
   if (e.code === "Escape" || e.code === "KeyP") {
     if (e.repeat) return;
-    if (gameState === "playing") pauseGame();
+    if (appState === "playing") pauseGame();
     else startPlaying();
     return;
   }
-  if (gameState === "playing" && overlayUp && e.code === "Enter") restartMatch();
+  if (appState === "playing" && overlayUp && e.code === "Enter") restartMatch();
 });
 
-buildRacers();
-restartMatch();
+buildRacers(); // the cars exist from the start; the match itself only starts on Play
 applyVisuals();
 
 // Keep the view correct when the window is resized
@@ -755,6 +843,44 @@ let accumulator = 0;
 let last = performance.now();
 
 const camTarget = new THREE.Vector3();
+
+// Main menu camera: a slow orbit around the platform, looking a little to one side so the platform sits to
+// the right of the menu buttons (P6 replaces this with the drivable menu)
+const MENU_ORBIT_SPEED = 0.05; // rad/s (about 2 minutes per lap)
+let menuAngle = 0;
+const menuLook = new THREE.Vector3();
+function updateMenuCamera(dt: number) {
+  menuAngle += MENU_ORBIT_SPEED * dt;
+  const side = Math.min(tileGrid.size * tileGrid.tileSize, 160); // the Blur platform is far bigger: stay close to its middle
+  const r = side * 0.75 + 12;
+  const ca = Math.cos(menuAngle);
+  const sa = Math.sin(menuAngle);
+  camera.position.set(ca * r, side * 0.3 + 6 + Math.sin(menuAngle * 3) * side * 0.02, sa * r);
+  const shift = camera.aspect > 1 ? side * 0.28 : 0; // portrait: the buttons sit below, keep the platform centered
+  menuLook.set(-sa * shift, 0, ca * shift); // to the camera's left (its right is (sin, 0, -cos))
+  camera.lookAt(menuLook);
+  if (camera.fov !== CAMERA_PARAMS.fov) {
+    camera.fov = CAMERA_PARAMS.fov;
+    camera.updateProjectionMatrix();
+  }
+}
+// Play: the camera blends from the menu shot into the chase camera (position + rotation, smoothstep)
+const blendFromPos = new THREE.Vector3();
+const blendFromQuat = new THREE.Quaternion();
+const blendToQuat = new THREE.Quaternion();
+let blendLeft = 0; // s of blend left (0 = no blend)
+
+// One physics tick in the main menu: the cars only settle onto their tiles and stay parked. No bots,
+// rounds, falls, lives or bumps (P6 makes the menu drivable).
+function menuTick() {
+  lastDrive = input.read(); // keeps one-shot presses (jump) from carrying over into the match
+  for (const r of racers) r.beginTick();
+  for (const r of racers) if (!r.fallen && !r.tumbling) r.controller.update(PARKED, FIXED_DT);
+  world.step();
+  for (const r of racers) if (!r.fallen && !r.tumbling) r.controller.resolveGround();
+  for (const r of racers) r.endTick();
+}
+
 // Fall effects, blended by the car's speed when it goes over: "slide" values at a stand-still, "fast" values
 // at SLOWMO_FULL_SPEED and above.
 const SLOWMO_FULL_SPEED = 24; // m/s
@@ -793,7 +919,7 @@ function animate() {
   // the screen effects stay in real time. The speed eases in and out instead of jumping.
   slowLeft = Math.max(0, slowLeft - frameDt);
   timeScale += ((slowLeft > 0 && settings.slowMo ? slowTarget : 1) - timeScale) * (1 - Math.exp(-12 * frameDt));
-  if (gameState === "playing") accumulator += frameDt * timeScale; // menus freeze the game
+  if (appState === "playing" || appState === "menu") accumulator += frameDt * timeScale; // the pause menu freezes the game
   last = now;
 
   fpsSmooth += (1 / Math.max(rawDt, 0.001) - fpsSmooth) * 0.05;
@@ -811,6 +937,11 @@ function animate() {
   }
 
   while (accumulator >= FIXED_DT) {
+    if (appState === "menu") {
+      menuTick(); // no match logic in the menu
+      accumulator -= FIXED_DT;
+      continue;
+    }
     for (const r of racers) r.beginTick();
 
     // Everyone drives: you from the keyboard, bots from their brain (same inputs, same controller)
@@ -821,7 +952,7 @@ function animate() {
       const k = keyboard.readCombat();
       const t = touch.readCombat();
       const me = combat.fighters[0];
-      if (!matchOver && gameState === "playing") {
+      if (!matchOver && appState === "playing") {
         if (k.cycle || t.cycle) combat.cycle(me);
         if (fighting && (k.fire || t.fire)) combat.fire(me, false);
         if (fighting && (k.fireBack || t.fireBack)) combat.fire(me, true);
@@ -990,7 +1121,7 @@ function animate() {
     if (whole !== blurWhole && !matchOver) {
       blurWhole = whole;
       updateMusicIntensity();
-      if (gameState === "playing" && whole >= 1 && whole <= 10) {
+      if (appState === "playing" && whole >= 1 && whole <= 10) {
         if (whole <= 3) sfx.countdown(whole);
         else sfx.roamTick();
       }
@@ -1086,17 +1217,33 @@ function animate() {
 
   // Heading from where the nose points (stays right while the car is pitched, rolled or tumbling)
   const camYaw = Math.atan2(2 * q.w * q.y + 2 * q.z * q.x, 1 - 2 * (q.x * q.x + q.y * q.y));
-  chaseCamera.update(camTarget, camYaw, frameDt);
+  if (appState === "menu") updateMenuCamera(frameDt);
+  else {
+    chaseCamera.update(camTarget, camYaw, frameDt);
+    if (blendLeft > 0) {
+      // Just after Play: ease from the menu shot into the chase camera's view
+      blendLeft = Math.max(0, blendLeft - frameDt);
+      const t = 1 - blendLeft / MENU_BLEND_TIME;
+      const k = t * t * (3 - 2 * t);
+      camera.position.lerpVectors(blendFromPos, camera.position, k);
+      blendToQuat.copy(camera.quaternion);
+      camera.quaternion.copy(blendFromQuat).slerp(blendToQuat, k);
+    }
+  }
   if (BLUR) followShadow(camTarget.x, camTarget.z);
 
   const flickerParams = isGlassTheme(settings.theme) ? wire5 : wire;
   const flickerOn = (settings.theme === "cyberpunk4" || isGlassTheme(settings.theme)) && flickerParams.edgeFlicker;
   platform.setWarning(
-    flickerOn && rounds.state === "running" && rounds.timeLeft < flickerParams.flickerTime,
+    flickerOn && appState !== "menu" && rounds.state === "running" && rounds.timeLeft < flickerParams.flickerTime,
     rounds.targetColor,
   );
-  // Sound: engines, tire squeal, the countdown ticks, and the music muffles during slow-mo and pause
-  if (gameState === "playing") {
+  // Sound: engines, tire squeal, the countdown ticks, and the music muffles during slow-mo and pause.
+  // Main menu: no engines, the music plays clear.
+  if (appState === "menu") {
+    carAudio.silence();
+    audio.setMuffle(20000);
+  } else if (appState === "playing") {
     carAudio.update(frameDt, racers, followed, followed === player ? lastDrive.throttle : 0.5, 0.55 + 0.45 * timeScale);
     audio.setMuffle(700 + timeScale * timeScale * 19300);
     if (!matchOver && !BLUR) {
@@ -1147,6 +1294,32 @@ function animate() {
 
   if (postFx.enabled) postFx.render(now / 1000);
   else renderer.render(scene, camera);
+  if (!firstFrameDrawn) {
+    // The world is on screen (shaders compiled): loading is over
+    firstFrameDrawn = true;
+    hideLoadingLine();
+    sdkLoadingStop(); // P3: the platform SDK's loadingStop()
+  }
   requestAnimationFrame(animate);
+}
+let firstFrameDrawn = false;
+
+// Start in the main menu. Blur boots straight into its match (as before), and on the dev server
+// ?play=1 skips the menu for quick testing.
+const skipMenu = BLUR || (import.meta.env.DEV && new URLSearchParams(location.search).get("play") === "1");
+toMenu();
+if (skipMenu) {
+  play();
+  blendLeft = 0; // no menu shot to blend from
+}
+// Dev only: drive the app from the browser console or a test script (e.g. menu <-> match loops for leak checks)
+if (import.meta.env.DEV) {
+  (window as unknown as Record<string, unknown>).__app = {
+    play,
+    toMenu,
+    pause: pauseGame,
+    state: () => appState,
+    info: () => ({ geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? 0 }),
+  };
 }
 animate();
