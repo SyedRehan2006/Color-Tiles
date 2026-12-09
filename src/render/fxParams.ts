@@ -36,7 +36,8 @@ export const GRADE_DEFAULTS: GradeParams = {
 };
 export const grade: GradeParams = { ...GRADE_DEFAULTS };
 
-// Tire effects (cyberpunk 5): skid marks, smoke, sparks, landing puffs. Read by tireFx.ts.
+// Tire effects (the neon themes, cyberpunk 2-6): skid marks, smoke, sparks, landing puffs. Read by tireFx.ts.
+// Marks are short-lived and not too bright, so the tile colors under them stay readable (release rule).
 export interface TireFxParams {
   enabled: boolean;
   marks: boolean;
@@ -59,14 +60,14 @@ export const TIREFX_DEFAULTS: TireFxParams = {
   enabled: true,
   marks: true,
   neonMarks: true,
-  markLife: 3,
+  markLife: 1.8,
   markWidth: 0.16,
-  markBrightness: 1.6,
+  markBrightness: 1.1,
   smoke: true,
   smokeAmount: 0.7,
   smokeLife: 1.1,
   smokeSize: 0.7,
-  smokeBrightness: 0.2,
+  smokeBrightness: 0.16,
   smokeColorMix: 0.5,
   landingPuff: true,
   sparks: false,
@@ -248,3 +249,73 @@ export interface C7CamParams {
 }
 export const C7CAM_DEFAULTS: C7CamParams = { pullBack: false, pullDist: 5, pullSmooth: 0.6 };
 export const c7cam: C7CamParams = { ...C7CAM_DEFAULTS };
+
+// Car effects (all themes; the headlight glow and light trails only in the neon themes): wheels, body motion,
+// lights, light trails, exhaust pops, impact sparks. Read by carFx.ts, edited in the visual panel's "Car effects"
+// group. Design: docs/release/06_car-effects.md.
+// The body motion is meant to stay realistic and small (no cartoon squash): angles are in degrees.
+export interface CarFxParams {
+  // Wheels
+  wheels: boolean; // spin with speed and steer
+  steerMax: number; // degrees the front wheels turn at full steering
+  wheelspin: number; // rear wheels turn this many times faster than the car moves while drifting
+  airSpinDown: number; // 1/s: how fast wheels slow down in the air (0 = keep spinning)
+  wheelBlur: boolean; // blurred disc instead of spokes at speed (retro cars)
+  blurStart: number; // m/s of wheel speed where the blur starts to show
+  blurFull: number; // m/s where the spokes are gone and the blur is full
+  blurOpacity: number; // 0..1
+  // Body motion
+  body: boolean;
+  rollMax: number; // degrees, the most the body leans in a turn
+  rollPerG: number; // degrees per 10 m/s² of sideways pull
+  pitchMax: number; // degrees, the most the nose lifts or dips
+  pitchPerG: number; // degrees per 10 m/s² of speeding up or braking
+  landDip: number; // m the body dips on a hard landing (at car scale 1)
+  springHz: number; // how fast the body follows (oscillations per second)
+  springDamping: number; // 1 = settles without bouncing, lower = a little bounce
+  idleShake: number; // mm of engine vibration (0 = off)
+  // Lights
+  brakeLights: boolean; // tail lights flare when braking or reversing
+  brakeFlare: number; // brightness multiplier while braking
+  brakeGlow: number; // m: size of the soft red halo at each tail light while braking (0 = none)
+  headGlow: boolean; // soft headlight glow on the floor in front of each car
+  headGlowStrength: number; // brightness (keep low: the tile colors must stay readable)
+  headGlowLength: number; // m at car scale 1
+  headGlowWidth: number; // m at the far end, at car scale 1
+  headGlowColor: number;
+  // Light trails from the tail lights (TRY: kept only if it looks good)
+  trails: boolean;
+  trailMinSpeed: number; // m/s: no trail below this
+  trailTime: number; // s a trail point lasts
+  trailWidth: number; // m
+  trailBrightness: number;
+  trailCarColor: boolean; // off = tail-light red
+  // Exhaust flame pops (TRY)
+  pops: boolean;
+  popSize: number; // m
+  popBrightness: number;
+  popLaunchSpeed: number; // m/s: flooring it below this speed pops
+  popLiftSpeed: number; // m/s: letting off the throttle above this speed pops
+  // Impact sparks when two cars hit (each car's sparks in its own color)
+  impact: boolean;
+  impactCount: number; // sparks for a hard hit (a gentle touch makes a few)
+  impactFullSpeed: number; // m/s of closing speed that counts as a full hit
+  impactSpeed: number; // m/s the sparks fly out at (hard hit)
+  impactSize: number; // m
+  impactBrightness: number;
+}
+
+export const CARFX_DEFAULTS: CarFxParams = {
+  wheels: true, steerMax: 26, wheelspin: 2.2, airSpinDown: 0.6,
+  wheelBlur: true, blurStart: 12, blurFull: 22, blurOpacity: 0.75,
+  body: true, rollMax: 3.5, rollPerG: 2.2, pitchMax: 2.5, pitchPerG: 1.6, landDip: 0.045,
+  springHz: 2.2, springDamping: 0.75, idleShake: 2,
+  brakeLights: true, brakeFlare: 2.6, brakeGlow: 0.65,
+  headGlow: true, headGlowStrength: 0.22, headGlowLength: 5, headGlowWidth: 3.2, headGlowColor: 0xffe6c4,
+  // The two "try once" effects are on here (dev and the normal build) so they can be judged; the release
+  // build switches them off in pokiConfig.ts until they are kept.
+  trails: true, trailMinSpeed: 22, trailTime: 0.22, trailWidth: 0.07, trailBrightness: 1.6, trailCarColor: false,
+  pops: true, popSize: 0.32, popBrightness: 1.6, popLaunchSpeed: 6, popLiftSpeed: 25,
+  impact: true, impactCount: 40, impactFullSpeed: 25, impactSpeed: 9, impactSize: 0.14, impactBrightness: 2.5,
+};
+export const carfx: CarFxParams = { ...CARFX_DEFAULTS };

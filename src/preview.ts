@@ -2,6 +2,11 @@ import * as THREE from "three";
 import { makeCarMesh, CAR_SHAPES } from "./render/carModels";
 import { TireFx, type FxCar } from "./render/tireFx";
 import { tirefx } from "./render/fxParams";
+import { CarFx } from "./render/carFx";
+import { createPostFx } from "./render/postFx";
+import { neon } from "./render/neonParams";
+import { BAKED_CONFIG } from "./render/bakedConfig";
+import type { Racer } from "./game/racer";
 
 // Dev-only page (preview.html): the three retro cars on a dark floor, for checking their look.
 // Query: ?angle=<degrees around the cars>&h=<camera height>&colors=ff1744,3d7bff,39ff14
@@ -72,5 +77,59 @@ if (q.get("fx")) {
 const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
 camera.position.set(Math.sin(angle) * dist, camH, Math.cos(angle) * dist);
 camera.lookAt(0, 0.15, q.get('fx') ? 4 : 0);
-renderer.render(scene, camera);
+
+// ?carfx=1: the car effects (carFx.ts) on the three cars, from a scripted car state, drawn with the game's bloom.
+//   speed=<m/s> steer=<-1..1> yaw=<turn rate rad/s> accel=<m/s², over the last half second> brake=1 drift=1
+//   land=1 (dropped onto the floor a moment ago) impact=<closing m/s> pop=1 steps=<frames simulated>
+if (q.get("carfx")) {
+  const num = (k: string, d: number) => (q.get(k) !== null ? parseFloat(q.get(k)!) : d);
+  const speed = num("speed", 0);
+  const accel = num("accel", 0);
+  const steps = num("steps", 90);
+  const fx = new CarFx(scene, () => true);
+  const cars = scene.children.filter((o) => o.position.y === 0.25);
+  const fakes = cars.map((car, i) => {
+    // The effects expect the game's layout: a root group (racer.mesh) holding the model
+    const root = new THREE.Group();
+    root.position.copy(car.position);
+    car.position.set(0, 0, 0);
+    scene.remove(car);
+    root.add(car);
+    scene.add(root);
+    const vel = { x: 0, y: 0, z: 0 };
+    const ang = { x: 0, y: num("yaw", 0), z: 0 };
+    const controller = {
+      grounded: true, drifting: q.get("drift") === "1", slip: 0, hardBraking: false,
+      steerNow: num("steer", 0), throttleNow: 1, speedNow: speed, braking: q.get("brake") === "1", reversing: false,
+    };
+    return {
+      mesh: root, controller, body: { linvel: () => vel, angvel: () => ang }, vel,
+      fallen: false, tumbling: false, isPlayer: i === 0, carScale: 1, carColor: colors[i % colors.length],
+      get x() { return root.position.x; }, get z() { return root.position.z; }, get y() { return 0.25; },
+      yaw: 0, halfLength: 1,
+    };
+  });
+  const racers = fakes as unknown as Racer[];
+  for (let s = 0; s < steps; s++) {
+    const left = steps - s; // frames to go
+    for (const f of fakes) {
+      // Speeding up (or braking) over the last half second, so the body pitches
+      f.controller.speedNow = speed - accel * Math.min(30, left) / 60;
+      f.vel.z = -f.controller.speedNow;
+      if (q.get("land") === "1") {
+        f.controller.grounded = left < 12;
+        f.vel.y = left < 12 ? 0 : -10;
+      }
+      if (q.get("pop") === "1") f.controller.throttleNow = left < 8 ? 1 : 0;
+    }
+    if (q.get("impact") && left === 5) fx.impact(racers[0], racers[1], num("impact", 20));
+    fx.update(1 / 60, racers, cars[0].position, camera.position);
+  }
+  const post = createPostFx(renderer, scene, camera);
+  Object.assign(neon, BAKED_CONFIG.neon); // the game's bloom
+  post.configure(true, neon, null, false);
+  post.render(0);
+} else {
+  renderer.render(scene, camera);
+}
 document.title = "ready";

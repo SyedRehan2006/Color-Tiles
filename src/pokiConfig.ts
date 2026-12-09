@@ -59,8 +59,9 @@ export const POKI_VISUAL = {
     vignette: 0.45, vignetteSize: 0.35, chromatic: 0, grain: 0.03,
   },
   tirefx: {
-    enabled: true, marks: true, neonMarks: true, markLife: 3, markWidth: 0.16, markBrightness: 2.2, smoke: true,
-    smokeAmount: 1.5, smokeLife: 1, smokeSize: 0.7, smokeBrightness: 0.2, smokeColorMix: 0.15, landingPuff: true,
+    // markLife/markBrightness/smokeAmount/smokeBrightness lowered for the release (P2): tiles must stay readable
+    enabled: true, marks: true, neonMarks: true, markLife: 1.8, markWidth: 0.16, markBrightness: 1.3, smoke: true,
+    smokeAmount: 1, smokeLife: 1, smokeSize: 0.7, smokeBrightness: 0.16, smokeColorMix: 0.15, landingPuff: true,
     sparks: true, sparkAmount: 2,
   },
   edgefx: {
@@ -73,4 +74,7 @@ export const POKI_VISUAL = {
     vignette: 0.5, fovKick: 10, roll: 2.5, shake: 1.1,
   },
   camera: { distance: 15, height: 8, lookAhead: 4, lookHeight: 0, fov: 60 },
+  // Car effects (carFx.ts): the defaults in fxParams.ts, except the two "try once" effects, which stay off in the
+  // release until the user keeps them
+  carfx: { trails: false, pops: false },
 };
