@@ -50,6 +50,7 @@ import { CAR_PARAMS } from "./game/carController";
 import { cardColor } from "./render/powerCards";
 import { type AppState, hideLoadingLine, sdkLoadingStart, sdkLoadingStop } from "./game/appState";
 import { MainMenu } from "./ui/mainMenu";
+import { initTestFullscreen } from "./ui/testFullscreen";
 import { CAMERA_PARAMS, fairFov } from "./render/chaseCamera";
 import { initPlatform, platform as portal } from "./platform/platform"; // "portal": main.ts already has a tile "platform"
 import { autoInfo, getFrameCap, getLevelSpec, getRenderRatio, initQuality, onQualityChange, qualityFrame, qualityLabel, setSafeToSwitch, type LevelSpec } from "./render/quality";
@@ -68,6 +69,7 @@ sdkLoadingStart(); // the platform SDK's loadingStart() (sent once the SDK is re
 // Rapier is WebAssembly: it must finish loading before we use it. The SDK gets up to 3 s more, so it is
 // ready while we load (CrazyGames measures the loading); if it is slower, the game starts without it.
 await Promise.all([RAPIER.init(), portal.whenReady(3000)]);
+initTestFullscreen(); // phone tests on the GitHub copy only; never on CrazyGames (src/ui/testFullscreen.ts)
 
 // Renderer: creates the <canvas> and draws to it.
 // No canvas anti-aliasing: it can't be changed later, and the post chain does it per graphics level instead
