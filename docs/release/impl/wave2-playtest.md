@@ -82,3 +82,13 @@ with the GitHub copy before Full Launch.
 8. [x] (W2F) Auto start level: count recent Mali (G610+, Immortalis) and Adreno 7xx as strong phone GPUs → start at Medium.
 9. (Checked: the phone default is 60 in `quality.ts`; "unlimited" in the reports means it was picked in the pause menu and saved.)
 7. (Car merge: decided, see 12.)
+
+## Stutter on the Nothing 2a (2026-12-10): locked
+
+Felt: small stutters even at 100+ fps. Reports: a steady 60 at Max 60, but in both caps one frame in about 6-10 s took 33-58 ms.
+The report now has a hitch log (`perfOverlay.ts`: time, our code ms, physics steps, memory clean-up, game state) and a frame-time breakdown.
+Result (Medium, unlimited, 1:15 match): our code 2-7 ms on almost every slow frame, no memory clean-ups, slow frames spread over every
+phase (roam, running, result), not tied to one event. So the slow frames come from the phone's GPU/browser compositor, not the game logic.
+Only one exception: 0:06 in round 1 (58 ms, 24 ms our code), once. Unlimited on a 120 Hz screen also paces unevenly (95-105 fps).
+The user felt a big improvement on the retest, though no game code changed between the two tests (only the report).
+**Decided: locked as is.** The phone default stays Max 60. If it comes back, the next step is lowering GPU load on phones.
