@@ -72,7 +72,7 @@ with the GitHub copy before Full Launch.
 4. [x] (W2F) Report shows Auto's resolution scale on a manual level: only show it when Auto is on.
 5. [x] (W2F) Shader programs grow 31 → 51 after level switches: check old programs are freed. (They weren't: three.js keeps
    every version of a material's shader; now the old ones are disposed when shadows switch on/off. Stays at 31-32.)
-6. Bots: 4 target tiles in round 1 is too few (most bots fall in round 1). Suggested 8 in round 1, fewer as the platform shrinks. Waiting for the user's numbers.
+6. Bots: 4 target tiles in round 1 means most bots fall in round 1. **Decided 2026-12-10: keep as is** (4 tiles, no change).
 10. [x] (W2F) **Decided 2026-12-10:** car outlines drawn inside the car's shader (option B), thin and crisp like High today,
     on every level; the `LineSegments` outlines are removed.
 11. [x] (W2F) **Decided 2026-12-10, Low:** all line widths in screen pixels (reference: how High looks today) on every level;
