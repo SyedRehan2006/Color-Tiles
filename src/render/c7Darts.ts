@@ -4,6 +4,7 @@ import type { Racer } from "../game/racer";
 import { groundAt } from "../game/ground";
 import type { CHOICES } from "../game/settings";
 import { dartfx } from "./fxParams";
+import { LINE_GLSL, lineScaleUniform } from "./lineScale";
 
 // How cyberpunk 7's darts look in flight (docs/mechanics/08_c7_powerups.md, "Dart look"). Decoration only.
 // Several looks to compare, picked on the Darts card (c7DartLook); all in the darts card's own color:
@@ -71,11 +72,13 @@ const shardFragment = /* glsl */ `
 uniform vec3 uFill;
 uniform vec3 uEdge;
 uniform float uEdgeW;
+${LINE_GLSL}
 varying vec3 vBary;
 void main() {
-  vec3 w = max(fwidth(vBary) * uEdgeW, vec3(1e-5));
+  vec2 lw = linePx(uEdgeW); // screen pixels on every graphics level (lineScale.ts)
+  vec3 w = max(fwidth(vBary) * lw.x, vec3(1e-5));
   vec3 a = smoothstep(vec3(0.0), w, vBary);
-  float line = 1.0 - min(min(a.x, a.y), a.z);
+  float line = (1.0 - min(min(a.x, a.y), a.z)) * lw.y;
   gl_FragColor = vec4(mix(uFill, uEdge, line), 1.0);
   #include <colorspace_fragment>
 }
@@ -456,7 +459,7 @@ export class C7Darts {
   private shardMat = new THREE.ShaderMaterial({
     vertexShader: shardVertex,
     fragmentShader: shardFragment,
-    uniforms: { uFill: { value: new THREE.Color() }, uEdge: { value: new THREE.Color() }, uEdgeW: { value: 1.6 } },
+    uniforms: { uFill: { value: new THREE.Color() }, uEdge: { value: new THREE.Color() }, uEdgeW: { value: 1.6 }, uLineScale: lineScaleUniform },
   });
   private tracers: Pool;
   private thins: Pool;

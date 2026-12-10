@@ -56,21 +56,24 @@ and blink as the car moves. High hides it with 4x MSAA. Also seen on PC Medium.
 - Round label reads "ROUND 2 - OUTER RING FALLS AFTER" (sentence unfinished, `hud.ts:186`), too long for phones.
 - HUD sizes are fixed desktop pixels: the colour card is ~20% of a 360 px tall screen.
 - A 436 ms hitch on Medium at a round start (1% low 10): probably a first-time shader compile.
+  (W2F: it was. The wheel blur discs are hidden until the cars first speed up, so their shader and texture were
+  first built at the round start. Now built during loading, see `warmUp()` in `main.ts`.)
 
 ## Fix list
 
-1. Auto: also count stutter (1% low / frames over 25 ms), not only the average. The 780M climbed to High at 66 avg / 26 1% low.
-2. GPU name hidden (Brave): don't reuse a learned level; report says "hidden by browser"; mark cores/memory unreliable.
-3. Report shows draw calls 0 / triangles 0: keep the last rendered frame's counts.
-4. Report shows Auto's resolution scale on a manual level: only show it when Auto is on.
-5. Shader programs grow 31 → 51 after level switches: check old programs are freed.
+1. [x] (W2F) Auto: also count stutter (1% low / frames over 25 ms), not only the average. The 780M climbed to High at 66 avg / 26 1% low.
+2. [x] (W2F) GPU name hidden (Brave): don't reuse a learned level; report says "hidden by browser"; mark cores/memory unreliable.
+3. [x] (W2F) Report shows draw calls 0 / triangles 0: keep the last rendered frame's counts.
+4. [x] (W2F) Report shows Auto's resolution scale on a manual level: only show it when Auto is on.
+5. [x] (W2F) Shader programs grow 31 → 51 after level switches: check old programs are freed. (They weren't: three.js keeps
+   every version of a material's shader; now the old ones are disposed when shadows switch on/off. Stays at 31-32.)
 6. Bots: 4 target tiles in round 1 is too few (most bots fall in round 1). Suggested 8 in round 1, fewer as the platform shrinks. Waiting for the user's numbers.
-10. **Decided 2026-12-10:** car outlines drawn inside the car's shader (option B), thin and crisp like High today,
+10. [x] (W2F) **Decided 2026-12-10:** car outlines drawn inside the car's shader (option B), thin and crisp like High today,
     on every level; the `LineSegments` outlines are removed.
-11. **Decided 2026-12-10, Low:** all line widths in screen pixels (reference: how High looks today) on every level;
+11. [x] (W2F) **Decided 2026-12-10, Low:** all line widths in screen pixels (reference: how High looks today) on every level;
     Low gets a small quarter-resolution bloom (option A, measure the cost) instead of the x2.35 brightness boost;
     Low pixel ratio up to 1.5 (Auto lowers it); blob shadows and low car effects stay.
-12. **Decided 2026-12-10:** merge each car's meshes by material (~50 draws per car → ~4), on every level.
-8. Auto start level: count recent Mali (G610+, Immortalis) and Adreno 7xx as strong phone GPUs → start at Medium.
+12. [x] (W2F) **Decided 2026-12-10:** merge each car's meshes by material (~50 draws per car → ~4), on every level.
+8. [x] (W2F) Auto start level: count recent Mali (G610+, Immortalis) and Adreno 7xx as strong phone GPUs → start at Medium.
 9. (Checked: the phone default is 60 in `quality.ts`; "unlimited" in the reports means it was picked in the pause menu and saved.)
 7. (Car merge: decided, see 12.)

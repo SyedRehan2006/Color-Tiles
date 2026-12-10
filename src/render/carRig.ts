@@ -26,8 +26,8 @@ export interface CarRig {
   tailMat: THREE.MeshBasicMaterial | null; // this car's own tail light material (brake lights flare it)
   tailBase: THREE.Color; // its normal color
   blurMats: THREE.MeshBasicMaterial[]; // [front, rear]: this car's blur disc materials (opacity per axle)
-  sharpMats: THREE.Material[] | null; // the wheel's normal materials, and ...
-  blurredMats: THREE.Material[] | null; // ... the same with the spokes hidden (swapped in while blurred)
+  sharpMats: THREE.Material | THREE.Material[] | null; // the wheel's normal material(s), and ...
+  blurredMats: THREE.Material | THREE.Material[] | null; // ... the same with the spokes hidden (swapped in while blurred)
 }
 
 const rigs = new WeakMap<THREE.Object3D, CarRig>();
@@ -72,7 +72,7 @@ export function rigCar(
   wheels: THREE.Mesh[],
   radius: number,
   tailMat: THREE.MeshBasicMaterial | null,
-  blur: { color: THREE.Color; sharp: THREE.Material[]; blurred: THREE.Material[]; width: number } | null,
+  blur: { color: THREE.Color; sharp: THREE.Material | THREE.Material[]; blurred: THREE.Material | THREE.Material[]; width: number } | null,
 ): CarRig {
   const body = new THREE.Group();
   body.name = "body";

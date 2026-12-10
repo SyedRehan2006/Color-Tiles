@@ -52,6 +52,7 @@ import { type AppState, hideLoadingLine, sdkLoadingStart, sdkLoadingStop } from 
 import { MainMenu } from "./ui/mainMenu";
 import { CAMERA_PARAMS, fairFov } from "./render/chaseCamera";
 import { initPlatform, platform as portal } from "./platform/platform"; // "portal": main.ts already has a tile "platform"
+import { setLineScale } from "./render/lineScale";
 import { autoInfo, getFrameCap, getLevelSpec, getRenderRatio, initQuality, onQualityChange, qualityFrame, qualityLabel, setSafeToSwitch, type LevelSpec } from "./render/quality";
 import { BlobShadows } from "./render/blobShadows";
 import { PERF, PerfOverlay } from "./ui/perfOverlay";
@@ -155,10 +156,18 @@ function applyShadowQuality(spec: LevelSpec) {
     sun.shadow.map = null;
   }
   if (recompile) {
+    // dispose() rather than needsUpdate: the material stays usable (it is rebuilt on its next draw), but three.js also
+    // lets go of the shader it had compiled with the old shadow setting. With needsUpdate every lit material kept
+    // both versions, so the program count grew from ~31 to ~51 after the first Low <-> Medium switch (W2F).
+    const seen = new Set<THREE.Material>();
     scene.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
-      if (Array.isArray(m)) for (const x of m) x.needsUpdate = true;
-      else if (m) m.needsUpdate = true;
+      for (const x of Array.isArray(m) ? m : m ? [m] : []) {
+        if (seen.has(x)) continue;
+        seen.add(x);
+        x.dispose();
+        x.needsUpdate = true;
+      }
     });
   }
 }
@@ -886,6 +895,7 @@ function applyRenderSize() {
   renderer.setSize(window.innerWidth, window.innerHeight);
   postFx.setSize(window.innerWidth, window.innerHeight, appliedRatio);
   synthWorld.setPixelRatio(appliedRatio);
+  setLineScale(appliedRatio, window.devicePixelRatio || 1); // shader line widths stay the same on screen (lineScale.ts)
 }
 window.addEventListener("resize", applyRenderSize);
 
@@ -898,7 +908,46 @@ function applyQuality() {
   applyShadowQuality(spec);
   applyLook();
   applyRenderSize();
+  warmUp();
 }
+
+// Compile the hidden parts of the scene now and upload their textures. A part that starts hidden was compiled the
+// first time it showed: the wheel blur discs (and their texture) appear when the cars first get up to speed, which is
+// the first round start, and a phone GPU froze for ~0.4 s on it (W2F, Nothing 2a on Medium). Only single objects that
+// are hidden inside visible ones (effects switched on while playing); whole hidden groups are other themes' and
+// modes' scenery that this game never shows, so they are left alone (compiling them would only make loading slower).
+// Runs during loading and after every level change (which happens outside rounds and recompiles the lit materials).
+// Unity comparison: like warming up a ShaderVariantCollection during the loading screen.
+function warmUp() {
+  const warm: THREE.Object3D[] = [];
+  scene.traverseVisible((o) => {
+    for (const c of o.children) {
+      if (!c.visible && ((c as THREE.Mesh).isMesh || (c as THREE.Points).isPoints || (c as THREE.Line).isLine)) warm.push(c);
+    }
+  });
+  const textures = new Set<THREE.Texture>();
+  // The scene is drawn into the post chain's image, not the screen, and that changes the shader (no color conversion
+  // in it): compile against an image of the same kind, or the wrong version would be built
+  const prevTarget = renderer.getRenderTarget();
+  renderer.setRenderTarget(warmTarget);
+  for (const o of warm) {
+    renderer.compile(o, camera, scene); // with the scene's lights and fog, as it will be drawn
+    const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+    for (const mat of Array.isArray(m) ? m : m ? [m] : []) {
+      const values: unknown[] = Object.values(mat);
+      const uniforms = (mat as THREE.ShaderMaterial).uniforms;
+      if (uniforms) for (const u of Object.values(uniforms)) values.push(u?.value);
+      for (const v of values) {
+        const t = v as (THREE.Texture & { isRenderTargetTexture?: boolean }) | null;
+        if (!t || !t.isTexture || textures.has(t) || t.isRenderTargetTexture || !t.image) continue;
+        textures.add(t);
+        renderer.initTexture(t); // already uploaded ones are skipped by three.js
+      }
+    }
+  }
+  renderer.setRenderTarget(prevTarget);
+}
+const warmTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
 onQualityChange(applyQuality);
 applyQuality();
 const perf = PERF ? new PerfOverlay(renderer) : null; // ?perf: the readout and match report (every build)
@@ -1478,6 +1527,8 @@ if (import.meta.env.DEV) {
     // Round state + the tile color under each car (index 0 = you): e.g. check bots reach the called color
     bots: () => ({ state: rounds.state, round: rounds.round, target: rounds.targetColor, under: racers.map((r) => (r.fallen ? null : tileGrid.colors[tileGrid.tileAt(r.x, r.z)] ?? -1)), alive: racers.filter((r) => !r.fallen && r.lives > 0).length }),
     info: () => ({ geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? 0 }),
+    scene: () => scene, // for test scripts (e.g. which objects are drawn for the first time)
+    renderer: () => renderer,
   };
 }
 animate();

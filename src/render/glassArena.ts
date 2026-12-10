@@ -3,6 +3,7 @@ import type { TileGrid } from "../game/tileGrid";
 import type { ThemeId } from "./theme";
 import { scenery } from "./sceneryParams";
 import { settings } from "../game/settings";
+import { LINE_GLSL, lineScaleUniform } from "./lineScale";
 
 // The Blur mode platform: one huge slab of tinted glass instead of colored tiles. Visuals only, like
 // tilePlatform.ts: whether a car stands on it is still decided by the TileGrid rule (CarController).
@@ -55,6 +56,7 @@ uniform float uOpacity, uSkyTint, uLineB, uMajor, uMajorB, uLineW, uRimB, uRimW,
 uniform float uHalf, uSpacing, uTime;
 uniform float uClear, uHaze, uGlowAmt, uPulse;
 uniform float uRound, uLip, uGuide, uContour, uDepth;
+${LINE_GLSL}
 varying vec3 vWorld;
 varying float vTop;
 varying vec3 vView;
@@ -63,7 +65,8 @@ varying vec3 vView;
 float gridLine(vec2 g) {
   vec2 fw = fwidth(g);
   vec2 f = abs(fract(g - 0.5) - 0.5) / max(fw, vec2(1e-5));
-  float line = 1.0 - smoothstep(0.0, uLineW, min(f.x, f.y));
+  vec2 lw = linePx(uLineW); // screen pixels on every graphics level (lineScale.ts)
+  float line = (1.0 - smoothstep(0.0, lw.x, min(f.x, f.y))) * lw.y;
   return line * (1.0 - smoothstep(0.25, 0.6, max(fw.x, fw.y)));
 }
 
@@ -88,7 +91,8 @@ void main() {
       float c = vWorld.y / uContour;
       float cf = abs(fract(c - 0.5) - 0.5) / max(fwidth(c), 1e-5);
       // only on the wall itself, not on the flat floor or the flat track (they sit exactly on ring heights)
-      float ring = (1.0 - smoothstep(0.0, 1.2, cf)) * step(uContour * 0.5, vWorld.y) * step(vWorld.y, uDepth - uContour * 0.5);
+      vec2 rw = linePx(1.2);
+      float ring = (1.0 - smoothstep(0.0, rw.x, cf)) * rw.y * step(uContour * 0.5, vWorld.y) * step(vWorld.y, uDepth - uContour * 0.5);
       shape = max(shape, (lip * 0.9 + ring * 0.5) * uGuide);
     }
     col = uTint * uHaze + uRim * uRimB * shape * pulse;
@@ -190,6 +194,7 @@ export function createGlassArena(scene: THREE.Scene, grid: TileGrid) {
       },
     ]),
   });
+  material.uniforms.uLineScale = lineScaleUniform; // shared, not copied
   // The glass can't show shadows (it is unlit), so an invisible floor on top of it catches the cars' shadows
   const catcherMaterial = new THREE.ShadowMaterial({ opacity: 0.4 });
   let slab: THREE.Mesh | null = null;

@@ -20,7 +20,8 @@ export interface LevelSpec {
   minRatio: number; // Auto's dynamic resolution never goes below this
   msaa: number; // MSAA samples on the scene image (0 = none)
   fxaa: boolean; // FXAA in the final post pass instead
-  bloomScale: number; // 0 = bloom off, 0.5 = half resolution, 1 = full
+  bloomScale: number; // 0 = bloom off, 0.25 = quarter resolution, 0.5 = half resolution, 1 = full
+  bloomMips: number; // bloom blur levels (5 = full; Low uses 3, see postFx.ts)
   shadows: "blob" | "map"; // blob = a dark spot under each car, no shadow map; map = the sun's shadow map (PCF)
   shadowMapSize: number;
   shadowRadius: number; // PCF filter radius in shadow-map texels
@@ -30,9 +31,9 @@ export interface LevelSpec {
 // The level table as built (P4). The tile and platform colors look the same at every level: the tiles are unlit
 // (their color comes from the shader, not from lights, shadows or bloom).
 export const LEVELS: Record<QualityLevel, LevelSpec> = {
-  low: { maxRatio: 1, minRatio: 0.6, msaa: 0, fxaa: true, bloomScale: 0, shadows: "blob", shadowMapSize: 0, shadowRadius: 0, fx: "low" },
-  medium: { maxRatio: 1.5, minRatio: 0.75, msaa: 0, fxaa: true, bloomScale: 0.5, shadows: "map", shadowMapSize: 1024, shadowRadius: 1, fx: "medium" },
-  high: { maxRatio: 2, minRatio: 1, msaa: 4, fxaa: false, bloomScale: 1, shadows: "map", shadowMapSize: 2048, shadowRadius: 1, fx: "high" },
+  low: { maxRatio: 1.5, minRatio: 0.6, msaa: 0, fxaa: true, bloomScale: 0.25, bloomMips: 3, shadows: "blob", shadowMapSize: 0, shadowRadius: 0, fx: "low" },
+  medium: { maxRatio: 1.5, minRatio: 0.75, msaa: 0, fxaa: true, bloomScale: 0.5, bloomMips: 5, shadows: "map", shadowMapSize: 1024, shadowRadius: 1, fx: "medium" },
+  high: { maxRatio: 2, minRatio: 1, msaa: 4, fxaa: false, bloomScale: 1, bloomMips: 5, shadows: "map", shadowMapSize: 2048, shadowRadius: 1, fx: "high" },
 };
 const ORDER: QualityLevel[] = ["low", "medium", "high"];
 export const LEVEL_NAMES: Record<QualityLevel, string> = { low: "Low", medium: "Medium", high: "High" };
@@ -71,6 +72,7 @@ function save() {
 
 // ---- GPU name and the starting guess ----
 let gpuName = "unknown";
+let gpuHidden = true;
 let autoPick: QualityLevel = "medium"; // what the heuristics chose at startup
 let autoReason = "";
 
@@ -82,16 +84,37 @@ export function initQuality(gl: WebGLRenderingContext | WebGL2RenderingContext) 
   } catch {
     gpuName = "unknown";
   }
+  gpuHidden = !KNOWN_GPU.test(gpuName.toLowerCase());
   pickStart();
   onDeviceType(() => {
     // The platform SDK told us the real device type: guess again (only matters while Auto hasn't learned a level)
-    if (!(saved.autoLevel && saved.gpu === gpuName)) pickStart();
+    if (!canReuseLearned()) pickStart();
     resetDynamic();
     emit();
   });
 }
 export function getGpuName() {
   return gpuName;
+}
+// Some browsers (Brave, privacy modes) hide the GPU and report a generic name such as "Brave" or "WebKit WebGL".
+// Then the name says nothing about the device: Auto doesn't reuse a level learned for "that GPU" (it could be a
+// different machine with the same generic name), and the ?perf report says the GPU is hidden.
+const KNOWN_GPU = /nvidia|geforce|quadro|rtx|gtx|radeon|amd|ati |intel|iris|uhd|hd graphics|arc |mali|immortalis|adreno|qualcomm|apple|powervr|xclipse|samsung|swiftshader|llvmpipe|software|microsoft basic|vivante|videocore|tegra|maxwell|ampere/;
+export function isGpuHidden() {
+  return gpuHidden;
+}
+function canReuseLearned() {
+  return !gpuHidden && saved.autoLevel !== null && saved.gpu === gpuName;
+}
+
+// Strong phone/tablet GPUs (Auto starts them on Medium): Apple, Adreno 7xx and newer, Mali-G610 and newer
+// (G610/G615/G710/G715/G720/G925, the Mali-G1 series), Immortalis, Samsung Xclipse
+function strongMobileGpu(g: string) {
+  if (/apple gpu|apple m\d|immortalis|xclipse|mali-g1\b|mali-g1-/.test(g)) return true;
+  const adreno = /adreno[^0-9]*(\d{3})/.exec(g);
+  if (adreno && +adreno[1] >= 700) return true;
+  const mali = /mali-g(\d{3})/.exec(g);
+  return mali !== null && +mali[1] >= 610;
 }
 
 // Simple rules from the device type and the GPU name. They only pick where Auto starts: it moves up or down from
@@ -105,8 +128,7 @@ function guessLevel(): { level: QualityLevel; reason: string } {
   if (device !== "desktop") {
     // Phones and tablets: Medium for the strong GPUs, Low for the rest
     if (mem <= 3) return { level: "low", reason: `${device}, ${mem} GB memory` };
-    if (/apple gpu|apple m\d|adreno.*\b(7[3-9]\d|8\d\d)\b|immortalis|mali-g7[1-9]\d|mali-g(615|715|720|925)|xclipse/.test(g))
-      return { level: "medium", reason: `${device}, strong mobile GPU` };
+    if (strongMobileGpu(g)) return { level: "medium", reason: `${device}, strong mobile GPU` };
     return { level: "low", reason: `${device}` };
   }
   // Desktop and laptop
@@ -121,8 +143,8 @@ function guessLevel(): { level: QualityLevel; reason: string } {
 function pickStart() {
   const g = guessLevel();
   autoPick = g.level;
-  autoReason = g.reason;
-  if (saved.autoLevel && saved.gpu === gpuName) {
+  autoReason = g.reason + (gpuHidden ? "; GPU hidden by the browser" : "");
+  if (canReuseLearned() && saved.autoLevel) {
     autoLevel = saved.autoLevel;
     autoReason += `; learned ${LEVEL_NAMES[saved.autoLevel]}`;
   } else autoLevel = autoPick;
@@ -194,6 +216,12 @@ export function autoInfo() {
 // ---- Auto: dynamic resolution + level steps ----
 // Measured over 1-second windows of drawn frames. Thresholds have a gap between them (hysteresis), changes wait for
 // a settle time, and raising the resolution again after it failed waits longer each time, so it never flickers.
+// A window is judged on its average AND on stutter: a "long" frame takes over 1.5x the target frame time (25 ms at
+// 60 fps, 50 ms with the 30 cap). A good average with long frames in it is not smooth (Radeon 780M on High: avg 66,
+// 1% low 26), so:
+//   slow = average under 90% of the target, or 2+ long frames in the window (about 3% of them at 60 fps)
+//   good = average at 97% of the target or more, and no long frame at all
+// Rising (resolution or level) needs good windows in a row, so a GPU that stutters every few seconds never climbs.
 const WINDOW = 1; // s per measurement
 const SETTLE = 1.5; // s ignored after any change (new buffers, shader compiles)
 const SCALE_STEP = 0.1;
@@ -204,8 +232,11 @@ const LEVEL_DOWN_AFTER = 3; // slow windows in a row at the lowest resolution be
 const UP_AFTER = 5; // good windows in a row before the resolution rises (doubles after each failed rise)
 const LEVEL_UP_AFTER = 15; // good windows in a row at full resolution before trying the next level up
 const FAIL_WINDOW = 8; // s: a drop this soon after a rise means the rise failed
+const LONG_FRAME = 1.5; // x the target frame time: a frame this long is a stutter
+const STUTTER_SLOW = 2; // long frames in one window that make it slow
 let winTime = 0;
 let winFrames = 0;
+let winLong = 0;
 let settle = SETTLE;
 let slowRun = 0;
 let goodRun = 0;
@@ -218,6 +249,7 @@ let safeToSwitch = true;
 function resetDynamic() {
   winTime = 0;
   winFrames = 0;
+  winLong = 0;
   settle = SETTLE;
   slowRun = 0;
   goodRun = 0;
@@ -247,15 +279,18 @@ export function qualityFrame(dt: number) {
     settle -= dt;
     return;
   }
+  const target = getFrameCap() === 30 ? 30 : 60;
   winTime += dt;
   winFrames++;
+  if (dt > LONG_FRAME / target) winLong++;
   if (winTime < WINDOW) return;
   const fps = winFrames / winTime;
+  const long = winLong;
   winTime = 0;
   winFrames = 0;
-  const target = getFrameCap() === 30 ? 30 : 60;
-  const slow = fps < target * SLOW;
-  const good = fps >= target * GOOD;
+  winLong = 0;
+  const slow = fps < target * SLOW || long >= STUTTER_SLOW;
+  const good = fps >= target * GOOD && long === 0;
   slowRun = slow ? slowRun + 1 : 0;
   goodRun = good ? goodRun + 1 : 0;
   const spec = LEVELS[autoLevel];
