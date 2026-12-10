@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { scenery, type SceneryParams } from "./sceneryParams";
+import { LINE_GLSL, lineScaleUniform } from "./lineScale";
 
 // The cyberpunk 3 scenery, all built in code (no downloads): a gradient sky with a drifting nebula and
 // twinkling stars, a striped retro sun, a square ring of black wireframe mountains, a neon grid floor far
@@ -137,11 +138,13 @@ const mountainFragment = /* glsl */ `
 #include <common>
 #include <fog_pars_fragment>
 uniform vec3 uFill; uniform vec3 uEdge; uniform float uEdgeW;
+${LINE_GLSL}
 varying vec3 vBary;
 void main() {
-  vec3 w = max(fwidth(vBary) * uEdgeW, vec3(1e-5));
+  vec2 lw = linePx(uEdgeW); // the edge width in screen pixels, the same on every graphics level (lineScale.ts)
+  vec3 w = max(fwidth(vBary) * lw.x, vec3(1e-5));
   vec3 a = smoothstep(vec3(0.0), w, vBary);
-  float line = 1.0 - min(min(a.x, a.y), a.z);
+  float line = (1.0 - min(min(a.x, a.y), a.z)) * lw.y;
   gl_FragColor = vec4(mix(uFill, uEdge, line), 1.0);
   #include <colorspace_fragment>
   #include <fog_fragment>
@@ -165,12 +168,14 @@ const floorFragment = /* glsl */ `
 #include <common>
 #include <fog_pars_fragment>
 uniform vec3 uColor; uniform vec3 uBase; uniform float uSpacing; uniform float uLineW;
+${LINE_GLSL}
 varying vec3 vWorld;
 void main() {
   vec2 g = vWorld.xz / uSpacing;
   vec2 fw = fwidth(g);
   vec2 f = abs(fract(g - 0.5) - 0.5) / max(fw, vec2(1e-5));
-  float line = 1.0 - smoothstep(0.0, uLineW, min(f.x, f.y));
+  vec2 lw = linePx(uLineW); // screen pixels on every graphics level (lineScale.ts)
+  float line = (1.0 - smoothstep(0.0, lw.x, min(f.x, f.y))) * lw.y;
   line *= 1.0 - smoothstep(0.35, 0.7, max(fw.x, fw.y)); // far away the lines would shimmer: fade them
   gl_FragColor = vec4(uBase + uColor * line, 1.0);
   #include <colorspace_fragment>
@@ -375,6 +380,7 @@ export class SynthWorld {
         { uFill: { value: new THREE.Color() }, uEdge: { value: new THREE.Color() }, uEdgeW: { value: 1.5 } },
       ]),
     });
+    this.mountainMat.uniforms.uLineScale = lineScaleUniform; // shared, not copied (merge() would copy it)
     this.mountains = new THREE.Mesh(new THREE.BufferGeometry(), this.mountainMat);
     this.mountains.frustumCulled = false;
     this.group.add(this.mountains);
@@ -394,6 +400,7 @@ export class SynthWorld {
         },
       ]),
     });
+    this.floorMat.uniforms.uLineScale = lineScaleUniform;
     this.floor = new THREE.Mesh(new THREE.PlaneGeometry(3200, 3200).rotateX(-Math.PI / 2), this.floorMat);
     this.floor.frustumCulled = false;
     this.group.add(this.floor);

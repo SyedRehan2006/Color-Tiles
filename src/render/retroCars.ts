@@ -1,14 +1,21 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { rigCar } from "./carRig";
+import { addOutline, merge, partsMaterial, placed, withColor, withEdges, withSurf, type Surf } from "./carParts";
 
 // Retro-futuristic JDM cars for the neon themes, built in code (no model files, so no download).
 // Each body is a side profile pulled out sideways (with a small bevel), with real wheel arches cut into
 // the profile, a dark glass greenhouse, a roof panel, spoked wheels, lights and a glowing sill stripe.
 // Paint is two-tone: the car's color on top, a shifted version below. Thin glowing edge lines trace the
-// shapes, like the mountains in the scenery.
+// shapes, like the mountains in the scenery (drawn by the paint shader, see carParts.ts).
 // Like carModels.ts: the car faces -Z, the origin is the collider's center (1 x 0.5 x 2 m), the floor is y = -0.25.
 // The finished group is split into a body and four wheel pivots (carRig.ts) so carFx.ts can steer, spin and lean.
+//
+// To keep draw calls low (W2F), each car is only a few meshes, built from parts merged at creation:
+//   paint (body, cabin, mirrors, wing...)  one per car material (its colors and outline color)
+//   parts (glass and trim)                 the shared parts material (surface values per vertex)
+//   lights (headlights, sill stripes, underglow)  unlit, colors per vertex (this car's own geometry)
+//   tail lights                            this car's own material (the brake lights flare it)
+//   4 wheels                               the shared parts material, separate so they can spin and steer
 export type RetroKind = "hatch" | "wedge" | "fastback";
 
 // Profile coordinates: x runs along the car (+1 = nose, -1 = tail), y is height. In 3D, z = -x.
@@ -47,45 +54,50 @@ const SPECS: Record<RetroKind, Spec> = {
   },
 };
 
-// Shared parts (built once, never disposed)
-const glassMat = new THREE.MeshStandardMaterial({ color: 0x1b1650, roughness: 0.1, metalness: 0.6, emissive: 0x1a1450 });
-const tyreMat = new THREE.MeshStandardMaterial({ color: 0x15141c, roughness: 0.9 });
-const rimMat = new THREE.MeshStandardMaterial({ color: 0xd6ccff, roughness: 0.3, metalness: 0.5, emissive: 0x2a2060 });
-const dishMat = new THREE.MeshStandardMaterial({ color: 0x14121f, roughness: 0.6 });
-const trimMat = new THREE.MeshStandardMaterial({ color: 0x1b1830, roughness: 0.6, metalness: 0.2 });
-const headMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff2d0).multiplyScalar(1.5) });
-const tailMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff1030).multiplyScalar(1.7) });
+// The surfaces that used to be separate shared materials (now per-vertex values on the parts material)
+const GLASS: Surf = { color: 0x1b1650, rough: 0.1, metal: 0.6, emissive: 0x1a1450 };
+const TYRE: Surf = { color: 0x15141c, rough: 0.9, metal: 0, emissive: 0 };
+const RIM: Surf = { color: 0xd6ccff, rough: 0.3, metal: 0.5, emissive: 0x2a2060 };
+const DISH: Surf = { color: 0x14121f, rough: 0.6, metal: 0, emissive: 0 };
+const TRIM: Surf = { color: 0x1b1830, rough: 0.6, metal: 0.2, emissive: 0 };
+const HEAD_COLOR = new THREE.Color(0xfff2d0).multiplyScalar(1.5);
+const TAIL_COLOR = new THREE.Color(0xff1030).multiplyScalar(1.7);
 
+// Wheel: tyre, rim and dish in one draw, then the spokes as a second group. Sharp: the parts material on the whole
+// wheel (one draw). At speed the spokes are hidden and a blur disc shows instead (carFx.ts swaps in the material
+// pair, which draws only the first group).
 let wheelGeo: THREE.BufferGeometry | null = null;
 function getWheelGeo() {
   if (wheelGeo) return wheelGeo;
   const r = WHEEL_R;
   const w = WHEEL_W;
-  const tire = new THREE.CylinderGeometry(r, r, w, 18).rotateZ(Math.PI / 2);
-  const rim = new THREE.CylinderGeometry(r * 0.78, r * 0.78, w + 0.01, 18).rotateZ(Math.PI / 2);
-  const dish = new THREE.CylinderGeometry(r * 0.6, r * 0.6, w + 0.02, 18).rotateZ(Math.PI / 2);
+  const tire = withSurf(placed(new THREE.CylinderGeometry(r, r, w, 18).rotateZ(Math.PI / 2)), TYRE);
+  const rim = withSurf(placed(new THREE.CylinderGeometry(r * 0.78, r * 0.78, w + 0.01, 18).rotateZ(Math.PI / 2)), RIM);
+  const dish = withSurf(placed(new THREE.CylinderGeometry(r * 0.6, r * 0.6, w + 0.02, 18).rotateZ(Math.PI / 2)), DISH);
   const spokes: THREE.BufferGeometry[] = [];
   for (let k = 0; k < 5; k++) {
-    spokes.push(new THREE.BoxGeometry(w + 0.03, r * 0.62, 0.045).translate(0, r * 0.31, 0).rotateX((k * Math.PI * 2) / 5));
+    const s = new THREE.BoxGeometry(w + 0.03, r * 0.62, 0.045).translate(0, r * 0.31, 0).rotateX((k * Math.PI * 2) / 5);
+    spokes.push(withSurf(placed(s), RIM));
   }
-  // Groups follow the order given: tire, rim, dish, spokes (materials are listed in the same order)
-  wheelGeo = mergeGeometries([tire, rim, dish, mergeGeometries(spokes, false)], true);
+  // Same drawing order as before: tire, rim, dish, spokes
+  wheelGeo = merge([merge([tire, rim, dish]), merge(spokes)], true);
   return wheelGeo;
 }
-const wheelMats = [tyreMat, rimMat, dishMat, rimMat];
-// At speed the spokes are hidden and a blur disc shows instead (carFx.ts swaps these in)
 const hiddenMat = new THREE.MeshBasicMaterial({ visible: false });
-const wheelMatsBlurred = [tyreMat, rimMat, dishMat, hiddenMat];
-const blurColor = new THREE.Color(0x7068dc).multiplyScalar(0.8); // unlit, so darker than rimMat to match how the lit rim looks
+const wheelMatsBlurred = [partsMaterial, hiddenMat];
+const blurColor = new THREE.Color(0x7068dc).multiplyScalar(0.8); // unlit, so darker than the rim to match how the lit rim looks
 
-interface ShapeGeos {
-  body: THREE.BufferGeometry;
-  cabin: THREE.BufferGeometry; // painted greenhouse
-  windows: THREE.BufferGeometry; // dark glass: side windows, windshield and rear window
-  bodyEdges: THREE.BufferGeometry;
-  cabinEdges: THREE.BufferGeometry;
+// The merged meshes of one car kind (shared by every car of that kind, never disposed)
+interface KindGeos {
+  paint: THREE.BufferGeometry; // with the outline data (aEdge)
+  parts: THREE.BufferGeometry; // glass + trim
+  head: THREE.BufferGeometry[]; // the light parts, split by color, merged per car (their colors are per car)
+  stripes: THREE.BufferGeometry[];
+  glow: THREE.BufferGeometry[];
+  tail: THREE.BufferGeometry;
+  tailY: number;
 }
-const geoCache = new Map<RetroKind, ShapeGeos>();
+const geoCache = new Map<RetroKind, KindGeos>();
 
 // Pull a side-view shape out sideways, centered, and turn it so the nose points to -Z
 function extrudeSide(shape: THREE.Shape, width: number, bevel: number) {
@@ -103,7 +115,19 @@ function extrudeSide(shape: THREE.Shape, width: number, bevel: number) {
   return geo;
 }
 
-function buildGeos(kind: RetroKind): ShapeGeos {
+const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+
+// The two-tone split is measured in each paint part's own height (as when every part was its own mesh): a part
+// placed `y` up gets its vertices' height minus y. So the mirrors, wing and ducktail keep the lower color they had.
+function paintY(g: THREE.BufferGeometry, y: number) {
+  const pos = g.getAttribute("position");
+  const a = new Float32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) a[i] = pos.getY(i) - y;
+  g.setAttribute("aPaintY", new THREE.BufferAttribute(a, 1));
+  return g;
+}
+
+function buildKind(kind: RetroKind): KindGeos {
   const s = SPECS[kind];
 
   // Lower body: nose bottom, up the nose, along the top, down the tail, then back along the bottom
@@ -130,7 +154,7 @@ function buildGeos(kind: RetroKind): ShapeGeos {
   const cx = s.cabin.reduce((a, p) => a + p[0], 0) / s.cabin.length;
   const cy = s.cabin.reduce((a, p) => a + p[1], 0) / s.cabin.length;
   const win = new THREE.Shape(s.cabin.map(([x, y]) => new THREE.Vector2(cx + (x - cx) * 0.84, cy + (y - cy) * 0.72)));
-  const parts: THREE.BufferGeometry[] = [extrudeSide(win, CABIN_W + 0.02, 0.004)];
+  const parts: THREE.BufferGeometry[] = [withSurf(placed(extrudeSide(win, CABIN_W + 0.02, 0.004)), GLASS)];
   // Windshield and rear window: thin panes lying on the sloped faces
   for (const [a, b] of [[s.cabin[0], s.cabin[1]], [s.cabin[2], s.cabin[3]]] as [Pt, Pt][]) {
     const dx = b[0] - a[0];
@@ -140,126 +164,128 @@ function buildGeos(kind: RetroKind): ShapeGeos {
     const pane = new THREE.BoxGeometry(CABIN_W * 0.88, 0.014, len * 0.86).toNonIndexed();
     pane.rotateX(ang);
     pane.translate(0, (a[1] + b[1]) / 2 + Math.cos(ang) * 0.008, -(a[0] + b[0]) / 2 + Math.sin(ang) * 0.008);
-    parts.push(pane);
+    parts.push(withSurf(placed(pane), GLASS));
   }
 
-  const g: ShapeGeos = {
-    body: extrudeSide(body, BODY_W, 0.03),
-    cabin: extrudeSide(cabin, CABIN_W, 0.012),
-    windows: mergeGeometries(parts, false),
-    bodyEdges: new THREE.BufferGeometry(),
-    cabinEdges: new THREE.BufferGeometry(),
-  };
-  g.bodyEdges = new THREE.EdgesGeometry(g.body, 35);
-  g.cabinEdges = new THREE.EdgesGeometry(g.cabin, 35);
-  return g;
+  // Paint: body and cabin carry the outlines (the old line meshes traced exactly these two)
+  const paint: THREE.BufferGeometry[] = [
+    paintY(withEdges(placed(extrudeSide(body, BODY_W, 0.03)), true, 0.04), 0),
+    paintY(withEdges(placed(extrudeSide(cabin, CABIN_W, 0.012)), true, 0.016), 0),
+  ];
+  const paintPart = (g: THREE.BufferGeometry, x: number, y: number, z: number) => paint.push(paintY(withEdges(placed(g, x, y, z), false), y));
+  const trimPart = (g: THREE.BufferGeometry, x: number, y: number, z: number) => parts.push(withSurf(placed(g, x, y, z), TRIM));
+
+  // Glowing stripe along the paint split, between the wheels
+  const stripes = [-1, 1].map((sx) => placed(box(0.02, 0.022, 0.62), sx * 0.455, 0.05, 0));
+
+  // Mirrors
+  const mirrorZ = -(s.cabin[0][0] - 0.06);
+  for (const sx of [-1, 1]) paintPart(box(0.08, 0.06, 0.1), sx * 0.47, 0.34, mirrorZ);
+
+  // Lights, tail bar, exhausts
+  const noseY = s.top[0][1] + 0.05;
+  const tailY = s.top[s.top.length - 1][1] + 0.05;
+  const head: THREE.BufferGeometry[] = [];
+  const tail: THREE.BufferGeometry[] = [];
+  if (kind === "fastback") {
+    for (const sx of [-1, 1]) {
+      head.push(placed(new THREE.CylinderGeometry(0.075, 0.075, 0.05, 12).rotateX(Math.PI / 2), sx * 0.3, noseY + 0.03, -1.0));
+      tail.push(placed(box(0.2, 0.09, 0.04), sx * 0.3, tailY, 1.0));
+    }
+  } else {
+    for (const sx of [-1, 1]) head.push(placed(box(0.28, 0.06, 0.05), sx * 0.28, noseY + 0.02, -0.99));
+    tail.push(placed(box(0.82, 0.07, 0.04), 0, tailY, 1.01)); // light bar across the tail (at 0.99 it was hidden inside the bodywork)
+  }
+  const exhaust = new THREE.CylinderGeometry(0.035, 0.035, 0.1, 8).rotateX(Math.PI / 2);
+  for (const sx of [-1, 1]) trimPart(exhaust, sx * 0.25, -0.1, 1.03);
+
+  // Extras per car
+  if (kind === "wedge") {
+    // Big rear wing on two struts, with end plates
+    paintPart(box(1.0, 0.03, 0.3), 0, 0.62, 0.9);
+    for (const sx of [-1, 1]) {
+      paintPart(box(0.03, 0.14, 0.32), sx * 0.5, 0.58, 0.9);
+      trimPart(box(0.03, 0.26, 0.08), sx * 0.25, 0.48, 0.92);
+    }
+  } else if (kind === "fastback") {
+    trimPart(box(0.28, 0.05, 0.36), 0, 0.31, -0.62); // hood scoop
+    paintPart(box(0.88, 0.04, 0.2), 0, 0.37, 0.9); // ducktail
+  } else {
+    trimPart(box(0.7, 0.03, 0.1), 0, 0.3, 0.88); // small rear lip
+  }
+  trimPart(box(0.9, 0.03, 0.12), 0, -0.14, -1.0); // front splitter
+
+  // Underglow in the car's color
+  const glow = [placed(box(0.9, 0.02, 1.8), 0, -0.235, 0)];
+
+  return { paint: merge(paint), parts: merge(parts), head, stripes, glow, tail: merge(tail), tailY };
 }
 
-// Two-tone paint: `upper` above the split line (just above the sill), `lower` below it
-function paintMaterial(upper: THREE.Color, lower: THREE.Color) {
+// Two-tone paint: `upper` above the split line (just above the sill), `lower` below it, plus the outlines in `accent`
+function paintMaterial(upper: THREE.Color, lower: THREE.Color, accent: THREE.Color) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.15 });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uUpper = { value: upper };
     shader.uniforms.uLower = { value: lower };
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying float vPaintY;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvPaintY = position.y;");
+      .replace("#include <common>", "#include <common>\nattribute float aPaintY;\nvarying float vPaintY;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvPaintY = aPaintY;");
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\nvarying float vPaintY;\nuniform vec3 uUpper;\nuniform vec3 uLower;")
       .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb = mix(uLower, uUpper, smoothstep(0.02, 0.08, vPaintY));")
       // A little self-glow so the paint stays rich in the dark scenes
       .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.3;");
+    addOutline(shader, accent);
   };
   return m;
 }
 
-function mesh(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], x: number, y: number, z: number) {
+function mesh(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], x = 0, y = 0, z = 0) {
   const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
   parent.add(m);
   return m;
 }
-const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 
-// Returns a Group like makeCarMesh. userData.disposables: materials made for this car (dispose when replacing)
+// Returns a Group like makeCarMesh. userData.disposables: materials and geometry made for this car (dispose when replacing)
 export function makeRetroCar(kind: RetroKind, color: number): THREE.Group {
   let geos = geoCache.get(kind);
   if (!geos) {
-    geos = buildGeos(kind);
+    geos = buildKind(kind);
     geoCache.set(kind, geos);
   }
   const g = new THREE.Group();
   const upper = new THREE.Color(color);
   const lower = upper.clone().lerp(new THREE.Color(0x6a2bd0), 0.5).multiplyScalar(0.8); // pulled toward violet, a bit darker
   const accent = upper.clone().lerp(new THREE.Color(1, 1, 1), 0.45).multiplyScalar(1.6); // glowing lines
-  const paint = paintMaterial(upper, lower);
-  const lineMat = new THREE.LineBasicMaterial({ color: accent });
-  const stripeMat = new THREE.MeshBasicMaterial({ color: accent });
-  const glowMat = new THREE.MeshBasicMaterial({ color: upper.clone().multiplyScalar(1.5) });
-  const tail = tailMat.clone(); // its own copy, so this car's brake lights can flare on their own
-  g.userData.disposables = [paint, lineMat, stripeMat, glowMat, tail];
+  const paint = paintMaterial(upper, lower, accent);
+  const tail = new THREE.MeshBasicMaterial({ color: TAIL_COLOR }); // its own, so this car's brake lights can flare on their own
+  // Headlights, sill stripes and underglow: one unlit mesh, each part's color on its vertices (this car's colors)
+  const glowColor = upper.clone().multiplyScalar(1.5);
+  const lightsGeo = merge([
+    ...geos.head.map((p) => withColor(p.clone(), HEAD_COLOR)),
+    ...geos.stripes.map((p) => withColor(p.clone(), accent)),
+    ...geos.glow.map((p) => withColor(p.clone(), glowColor)),
+  ]);
+  const lightsMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
+  g.userData.disposables = [paint, tail, lightsMat, lightsGeo];
 
-  const s = SPECS[kind];
-  mesh(g, geos.body, paint, 0, 0, 0);
-  mesh(g, geos.cabin, paint, 0, 0, 0);
-  mesh(g, geos.windows, glassMat, 0, 0, 0);
-  for (const e of [geos.bodyEdges, geos.cabinEdges]) {
-    const lines = new THREE.LineSegments(e, lineMat);
-    g.add(lines);
-  }
+  mesh(g, geos.paint, paint);
+  mesh(g, geos.parts, partsMaterial);
+  mesh(g, lightsGeo, lightsMat);
+  mesh(g, geos.tail, tail);
+  // Where the tail lights are (model space), for effects such as the cyberpunk 7 boost beams
+  g.userData.tailLights = [-1, 1].map((sx) => [sx * 0.3, geos.tailY, 1.02]);
 
   // Wheels
   const wg = getWheelGeo();
   const wheels: THREE.Mesh[] = [];
-  for (const sx of [-1, 1]) for (const z of [-WHEEL_Z, WHEEL_Z]) wheels.push(mesh(g, wg, wheelMats, sx * WHEEL_X, WHEEL_Y, z));
-
-  // Glowing stripe along the paint split, between the wheels
-  for (const sx of [-1, 1]) mesh(g, box(0.02, 0.022, 0.62), stripeMat, sx * 0.455, 0.05, 0);
-
-  // Mirrors
-  const mirrorZ = -(s.cabin[0][0] - 0.06);
-  for (const sx of [-1, 1]) mesh(g, box(0.08, 0.06, 0.1), paint, sx * 0.47, 0.34, mirrorZ);
-
-  // Lights, tail bar, exhausts
-  const noseY = s.top[0][1] + 0.05;
-  const tailY = s.top[s.top.length - 1][1] + 0.05;
-  if (kind === "fastback") {
-    for (const sx of [-1, 1]) {
-      mesh(g, new THREE.CylinderGeometry(0.075, 0.075, 0.05, 12).rotateX(Math.PI / 2), headMat, sx * 0.3, noseY + 0.03, -1.0);
-      mesh(g, box(0.2, 0.09, 0.04), tail, sx * 0.3, tailY, 1.0);
-    }
-  } else {
-    for (const sx of [-1, 1]) mesh(g, box(0.28, 0.06, 0.05), headMat, sx * 0.28, noseY + 0.02, -0.99);
-    mesh(g, box(0.82, 0.07, 0.04), tail, 0, tailY, 1.01); // light bar across the tail (at 0.99 it was hidden inside the bodywork)
-  }
-  // Where the tail lights are (model space), for effects such as the cyberpunk 7 boost beams
-  g.userData.tailLights = [-1, 1].map((sx) => [sx * 0.3, tailY, 1.02]);
-  const exhaust = new THREE.CylinderGeometry(0.035, 0.035, 0.1, 8).rotateX(Math.PI / 2);
-  for (const sx of [-1, 1]) mesh(g, exhaust, trimMat, sx * 0.25, -0.1, 1.03);
-
-  // Extras per car
-  if (kind === "wedge") {
-    // Big rear wing on two struts, with end plates
-    mesh(g, box(1.0, 0.03, 0.3), paint, 0, 0.62, 0.9);
-    for (const sx of [-1, 1]) {
-      mesh(g, box(0.03, 0.14, 0.32), paint, sx * 0.5, 0.58, 0.9);
-      mesh(g, box(0.03, 0.26, 0.08), trimMat, sx * 0.25, 0.48, 0.92);
-    }
-  } else if (kind === "fastback") {
-    mesh(g, box(0.28, 0.05, 0.36), trimMat, 0, 0.31, -0.62); // hood scoop
-    mesh(g, box(0.88, 0.04, 0.2), paint, 0, 0.37, 0.9); // ducktail
-  } else {
-    mesh(g, box(0.7, 0.03, 0.1), trimMat, 0, 0.3, 0.88); // small rear lip
-  }
-  mesh(g, box(0.9, 0.03, 0.12), trimMat, 0, -0.14, -1.0); // front splitter
-
-  // Underglow in the car's color
-  mesh(g, box(0.9, 0.02, 1.8), glowMat, 0, -0.235, 0);
+  for (const sx of [-1, 1]) for (const z of [-WHEEL_Z, WHEEL_Z]) wheels.push(mesh(g, wg, partsMaterial, sx * WHEEL_X, WHEEL_Y, z));
 
   g.traverse((o) => {
     if (o instanceof THREE.Mesh) o.castShadow = true;
   });
-  const rig = rigCar(g, wheels, WHEEL_R, tail, { color: blurColor, sharp: wheelMats, blurred: wheelMatsBlurred, width: WHEEL_W });
+  const rig = rigCar(g, wheels, WHEEL_R, tail, { color: blurColor, sharp: partsMaterial, blurred: wheelMatsBlurred, width: WHEEL_W });
   for (const m of rig.blurMats) g.userData.disposables.push(m);
   return g;
 }

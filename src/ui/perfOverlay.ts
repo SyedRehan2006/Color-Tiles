@@ -3,7 +3,7 @@
 // Unity comparison: a stripped-down Stats window plus a "copy profiler summary" button.
 import type * as THREE from "three";
 import { getDeviceType } from "../platform/device";
-import { autoInfo, getFrameCap, getGpuName, qualityLabel } from "../render/quality";
+import { autoInfo, getFrameCap, getGpuName, getQualityChoice, isGpuHidden, qualityLabel } from "../render/quality";
 
 export const PERF = typeof location !== "undefined" && new URLSearchParams(location.search).has("perf");
 
@@ -47,6 +47,10 @@ export class PerfOverlay {
   private lastMatch = "";
   private renderer: THREE.WebGLRenderer;
   private gpu = "";
+  // The last drawn frame's counts. renderer.info is reset at the start of each frame, so reading it in between (the
+  // match-end report is built mid-frame) gave 0 draw calls / 0 triangles.
+  private calls = 0;
+  private tris = 0;
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.renderer = renderer;
@@ -74,11 +78,13 @@ export class PerfOverlay {
     // Keys typed in the report box must not drive the car or pause the game
     this.reportBox.addEventListener("keydown", (e) => e.stopPropagation());
     document.body.append(this.el, this.reportBox);
-    this.gpu = getGpuName();
+    this.gpu = isGpuHidden() ? `hidden by browser (reports "${getGpuName()}")` : getGpuName();
   }
 
   // Once per drawn frame, with its real duration in seconds. `playing`: a match is running (not paused, not over).
   frame(dt: number, playing: boolean) {
+    this.calls = this.renderer.info.render.calls; // called right after the render: this frame's counts
+    this.tris = this.renderer.info.render.triangles;
     this.frames[this.head] = dt * 1000;
     this.head = (this.head + 1) % RING;
     if (this.count < RING) this.count++;
@@ -153,7 +159,7 @@ export class PerfOverlay {
     return (
       `fps ${(1000 / Math.max(st.avg, 0.001)).toFixed(0)}  1% low ${st.low1.toFixed(0)}\n` +
       `ms avg ${st.avg.toFixed(1)}  worst ${st.worst.toFixed(1)}\n` +
-      `draws ${info.render.calls}  tris ${(info.render.triangles / 1000).toFixed(0)}k  progs ${info.programs?.length ?? 0}\n` +
+      `draws ${this.calls}  tris ${(this.tris / 1000).toFixed(0)}k  progs ${info.programs?.length ?? 0}\n` +
       (mem ? `heap ${(mem.usedJSHeapSize / 1048576).toFixed(0)} MB\n` : "") +
       `${qualityLabel()}  cap ${cap === 0 ? "none" : cap}\n` +
       `render ${c.width}x${c.height} @${r.toFixed(2)}  dpr ${window.devicePixelRatio}\n` +
@@ -182,18 +188,24 @@ export class PerfOverlay {
     const mem = (performance as Performance & { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
     const nav = navigator as Navigator & { deviceMemory?: number };
     const cap = getFrameCap();
+    const auto = getQualityChoice() === "auto";
+    // Brave reports a made-up lower core count and caps the memory at 8 GB (fingerprinting protection)
+    const brave = "brave" in navigator;
     return [
       `Neo-Rider perf report ${new Date().toISOString().slice(0, 16).replace("T", " ")}`,
       `Build: ${import.meta.env.MODE}${import.meta.env.DEV ? " (dev)" : ""}`,
       `GPU: ${this.gpu}`,
-      `Device: ${getDeviceType()}, ${nav.hardwareConcurrency ?? "?"} cores, ${nav.deviceMemory ?? "?"} GB`,
+      `Device: ${getDeviceType()}, ${nav.hardwareConcurrency ?? "?"} cores, ${nav.deviceMemory ?? "?"} GB` +
+        (brave ? " (unreliable: Brave hides the real cores and memory)" : ""),
       `Browser: ${navigator.userAgent}`,
       `Screen: ${window.innerWidth}x${window.innerHeight} css px, aspect ${(window.innerWidth / Math.max(1, window.innerHeight)).toFixed(2)}, dpr ${window.devicePixelRatio}`,
       `Render: ${c.width}x${c.height}, pixel ratio ${this.renderer.getPixelRatio().toFixed(2)}`,
-      `Quality: ${qualityLabel()} (Auto started at ${a.pick}: ${a.reason}; resolution scale ${a.scale.toFixed(2)}${a.blocked.length ? `; gave up on ${a.blocked.join(", ")}` : ""})`,
+      auto
+        ? `Quality: ${qualityLabel()} (Auto started at ${a.pick}: ${a.reason}; resolution scale ${a.scale.toFixed(2)}${a.blocked.length ? `; gave up on ${a.blocked.join(", ")}` : ""})`
+        : `Quality: ${qualityLabel()} (chosen by the player; Auto would start at ${a.pick}: ${a.reason})`,
       `Max frame rate: ${cap === 0 ? "unlimited" : cap}`,
       `Last ${this.count} frames: avg ${(1000 / Math.max(st.avg, 0.001)).toFixed(1)} fps (${st.avg.toFixed(2)} ms), 1% low ${st.low1.toFixed(1)} fps, worst ${st.worst.toFixed(1)} ms`,
-      `Draw calls ${info.render.calls}, triangles ${info.render.triangles}, shader programs ${info.programs?.length ?? 0}, ` +
+      `Draw calls ${this.calls}, triangles ${this.tris}, shader programs ${info.programs?.length ?? 0}, ` +
         `geometries ${info.memory.geometries}, textures ${info.memory.textures}`,
       mem ? `JS heap ${(mem.usedJSHeapSize / 1048576).toFixed(0)} MB of ${(mem.jsHeapSizeLimit / 1048576).toFixed(0)} MB` : "JS heap: not available",
       this.inMatch ? `(match still running) ${this.matchText()}` : this.lastMatch || "Match: none finished yet",

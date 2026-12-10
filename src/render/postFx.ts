@@ -22,8 +22,6 @@ const FinalShader = {
     tDiffuse: { value: null as THREE.Texture | null },
     uTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) }, // one pixel in uv units
     uFxaa: { value: 0 },
-    uLift: { value: 0 }, // bloom off (Low): brightness the bloom would have added, see bloomLift()
-    uLiftTh: { value: 0 },
     uSpeedOn: { value: 0 },
     uGradeOn: { value: 0 },
     uTime: { value: 0 },
@@ -61,7 +59,7 @@ const FinalShader = {
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform vec2 uTexel;
-    uniform float uFxaa, uSpeedOn, uGradeOn, uTime, uLift, uLiftTh;
+    uniform float uFxaa, uSpeedOn, uGradeOn, uTime;
     uniform float uLevel, uBlur, uClear, uAspect, uLines, uLineAmt, uLineCount, uLineInner, uFringe, uSVig;
     uniform vec3 uColA; uniform vec3 uColB;
     uniform vec3 uShadow; uniform vec3 uHigh;
@@ -74,8 +72,6 @@ const FinalShader = {
       vec3 c = texture2D(tDiffuse, uv).rgb;
       if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
       c = clamp(c, 0.0, 64.0);
-      // Low (no bloom): add back the brightness the bloom adds to a flat area, without the blur (no extra taps)
-      if (uLift > 0.0) c *= 1.0 + uLift * smoothstep(uLiftTh, uLiftTh + 0.01, dot(c, vec3(0.2126, 0.7152, 0.0722)));
       return sRGBTransferOETF(vec4(c, 1.0)).rgb;
     }
 
@@ -189,22 +185,25 @@ function cleanBloomInput(bloom: UnrealBloomPass) {
   m.needsUpdate = true;
 }
 
-// With the bloom off (Low), how much brighter a pixel above the threshold would have been: the bloom adds
-// strength x (sum of its five mip weights) x the blurred picture, and on a flat area the blurred picture is the
-// picture itself. The release look (cyberpunk 6: strength 0.15, threshold 0) is a soft lift of everything, so
-// without this Low would look clearly darker than Medium/High. Capped for the dev themes with strong bloom.
-// UnrealBloomPass: 3 x (1 + 0.8 + 0.6 + 0.4 + 0.2), its fixed 3x times the five mip factors (the radius re-shapes the
-// factors but keeps their sum). So the release bloom (strength 0.15) adds 1.35 x the picture: more than doubles it.
-const BLOOM_WEIGHTS = 9;
-function bloomLift(p: NeonParams) {
-  return Math.min(1.5, p.bloomStrength * BLOOM_WEIGHTS);
+// Fewer bloom mips (Low): UnrealBloomPass blurs the bright picture into 5 ever smaller images (mips) and adds them up,
+// each times a factor mix(f, 1.2 - f, radius) with f = 1, 0.8, 0.6, 0.4, 0.2 (the five factors always add up to 3).
+// Low only blurs the first `mips` of them (the smallest, widest ones are skipped) and scales those up so they add up
+// to 3 as well: the same overall brightness and haze, a little less spread. The skipped ones get a weight of 0.
+const MIP_FACTORS = [1.0, 0.8, 0.6, 0.4, 0.2];
+function applyMips(bloom: UnrealBloomPass, mips: number) {
+  bloom.nMips = mips; // its blur loop only runs this many
+  let sum = 0;
+  for (let i = 0; i < mips; i++) sum += MIP_FACTORS[i] + bloom.radius * (1.2 - 2 * MIP_FACTORS[i]);
+  const k = sum > 1e-3 ? 3 / sum : 1;
+  for (let i = 0; i < MIP_FACTORS.length; i++) bloom.bloomTintColors[i].setScalar(i < mips ? k : 0);
 }
 
 // Graphics-level parts of the post chain (set from src/render/quality.ts through main.ts)
 export interface PostQuality {
   msaa: number; // samples on the scene image (0 = none; 4 = High)
   fxaa: boolean; // FXAA in the final pass (Low/Medium)
-  bloomScale: number; // 0 = bloom off, 0.5 = half resolution, 1 = full
+  bloomScale: number; // 0 = bloom off, 0.25 = quarter resolution, 0.5 = half, 1 = full
+  bloomMips: number; // blur levels (5 = the full bloom; Low uses fewer)
 }
 
 // Post-processing: the scene is drawn into an off-screen HDR image (with MSAA on High), bloom makes the
@@ -234,12 +233,7 @@ export function createPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
 
   let bloomWanted = false;
   let speedOn = false;
-  let lift = 0;
-  let liftTh = 0;
-  const applyLift = () => {
-    u.uLift.value = bloomWanted && bloomScale === 0 ? lift : 0;
-    u.uLiftTh.value = liftTh;
-  };
+  let mips = 5;
   // No color conversion: the grade works in screen colors
   const raw = (c: THREE.Color, hex: number) => c.setHex(hex, THREE.LinearSRGBColorSpace);
 
@@ -264,9 +258,7 @@ export function createPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
       bloom.strength = p.bloomStrength;
       bloom.radius = p.bloomRadius;
       bloom.threshold = p.bloomThreshold;
-      lift = bloomLift(p);
-      liftTh = p.bloomThreshold;
-      applyLift();
+      applyMips(bloom, mips); // the mip weights depend on the radius
       u.uGradeOn.value = grade !== null ? 1 : 0;
       if (grade) {
         raw(u.uShadow.value, grade.shadowColor);
@@ -290,12 +282,15 @@ export function createPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
         composer.renderTarget2.dispose();
       }
       u.uFxaa.value = q.fxaa ? 1 : 0;
-      if (q.bloomScale !== bloomScale) {
+      if (q.bloomScale !== bloomScale || q.bloomMips !== mips) {
         bloomScale = q.bloomScale;
+        // back to 5 mips: set the count first so resize() sizes the skipped ones again too
+        mips = q.bloomMips;
+        bloom.nMips = 5;
         if (bloomScale > 0) resize();
+        applyMips(bloom, mips);
       }
       bloom.enabled = bloomWanted && bloomScale > 0;
-      applyLift();
     },
     // Speed effects: call every frame in cyberpunk 6 (level 0..1 from SpeedFx; skipped near 0)
     setSpeed(level: number, sp: SpeedFxParams) {

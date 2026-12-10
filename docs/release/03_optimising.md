@@ -61,6 +61,8 @@ Phones heat up and slow down after a few minutes of play, so tests must last a f
 
 ## Built in P4 (2026-12-09)
 
+(Superseded in part by W2F below: Low's ratio, Low's bloom, outlines, merged cars.)
+
 Code: `src/render/quality.ts` (levels, Auto, frame cap, saved per device under `neo-rider-graphics`), `src/render/postFx.ts`
 (one merged final pass), `src/render/blobShadows.ts` (Low), `src/ui/perfOverlay.ts` (`?perf`), `src/ui/graphicsSelects.ts`
 (temporary selects in the pause menu), wiring in `main.ts` (`applyQuality`, `applyShadowQuality`, `applyRenderSize`, frame
@@ -116,6 +118,75 @@ limiter in `animate`).
   effects (particles, camera shake) also use, so a different frame count gives the bots different (equally random)
   choices. That is not a frame-rate advantage; a separate random generator for the game logic would make it exact
   (worth doing with multiplayer).
+
+## Built in W2F (2026-12-10): graphics fixes after the wave 2 playtest
+
+Spec: `docs/release/impl/W2F_graphics-fixes.md`. Level table now:
+
+| | Low | Medium | High |
+| --- | --- | --- | --- |
+| Pixel ratio (top) | **1.5** (was 1.0) | 1.5 | 2.0 |
+| Bloom | **quarter resolution, 3 blur levels** (was: no bloom, picture x2.35) | half resolution, 5 levels | full, 5 levels |
+| Everything else | as in P4 | as in P4 | as in P4 |
+
+- **Car outlines in the paint shader** (`src/render/carParts.ts`: `withEdges`, `addOutline`). The `LineSegments`
+  outlines are gone. Each vertex carries its distance to the outlined edges of its triangle (the same edges
+  `EdgesGeometry` picked: 35° crease, open edges), and the fragment shader draws a 1 px anti-aliased line in the
+  accent colour (`fwidth`-style, so it never breaks into dashes). Silhouette edges get the full width, folds half on
+  each side, so all edges look equally thin. Bevel strips are handled (the line sits on the real crease). Edges are part
+  of the triangles, so hidden inner edges can't show through. Works on merged cars, the wheel rig, brake flare, menu and
+  podium cars.
+- **Line widths in screen pixels on every level** (`src/render/lineScale.ts`). One shared uniform = render ratio /
+  min(dpr, 2); every pixel-sized line (mountains, floor grid, glass arena grid and bowl rings, C7 shards, car outlines)
+  multiplies its width by it, so a line is as wide on screen as on High today. Under 1 render pixel it stays 1 px and
+  fades instead. Updated in `applyRenderSize` (level change, Auto's resolution, resize).
+- **Cars merged by material** (`retroCars.ts`, `carModels.ts`, `carParts.ts`). Per car: paint (body, cabin, mirrors,
+  wing...), parts (glass and trim in one material: roughness/metalness/emissive as vertex data), lights (unlit, vertex
+  colours), tail lights (own material, the brake flare changes it), and 4 wheels (one mesh each; spokes are a second
+  group that the blur hides). Geometry is built once per car kind and shared; per-car geometry/materials are disposed with
+  the car. The older themes' simple cars are merged the same way.
+- **Low bloom:** `UnrealBloomPass` with `nMips` 3 at quarter resolution (the blur weights are rescaled so the glow keeps
+  the same total brightness). The x2.35 lift is removed. Low's picture now averages within ~0.5 of 255 of Medium
+  (before: ~14 darker, no haze).
+- **Auto counts stutter** (`quality.ts`). A frame over 1.5x the target frame time (25 ms at 60 fps, 50 ms with the 30
+  cap) is a "long" frame. A 1 s window is **slow** if the average is under 90% of the target or it has 2+ long frames;
+  **good** only if the average is 97%+ and it has no long frame. Rising needs 5 (resolution) / 15 (level) good windows in
+  a row, so a GPU that stutters every few seconds never climbs. Simulated: steady 60 fps climbs Low -> Medium (16 s) ->
+  High (33 s); the 780M pattern (avg 67, 1 frame in 100 at 38 ms) stays on Medium for 400 s (before: High after 16 s).
+- **Auto start:** strong phone GPUs (Mali-G610 and newer, Immortalis, Adreno 7xx+, Xclipse, Apple) start at Medium.
+  If the browser hides the GPU name (Brave), a learned level is not reused and the report says "GPU: hidden by browser".
+- **`?perf` report:** draw calls/triangles are the last drawn frame's (were 0); Auto's resolution scale only shows when
+  Auto is on; Device line says cores/memory are unreliable on Brave.
+- **Program growth fixed:** three.js keeps every compiled version of a material. Switching shadows on/off (Low <->
+  Medium) built a second set (31 -> 51). The old versions are now disposed on that switch: programs stay at 31-32 after
+  6 switches.
+- **Round-start freeze fixed:** objects hidden at load (the wheel blur discs, their texture) were compiled and uploaded
+  the first time they showed, which is the first round start (Nothing 2a: 436 ms; SwiftShader: a 5-7 s frame).
+  `warmUp()` in `main.ts` compiles every hidden part inside visible objects and uploads their textures during loading and
+  after each level change. In the trace (all three levels) the round start, result and roam frames are now within
+  1.6-3x of a normal frame (SwiftShader; HUD text and tile colour updates), no multi-second frame.
+
+### W2F measurements (headless Chrome, SwiftShader, 979x360 css px like the Nothing 2a, 9 cars; relative only)
+
+| | Low | Medium | High |
+| --- | --- | --- | --- |
+| Draw calls before -> after | 126 -> 59 | 623 -> 213 | 631 -> 214 |
+| Triangles before -> after | 20.4k -> 20.4k | 62.1k -> 62.1k | 62.8k -> 62.1k |
+| Shader programs after | 28 | 32 | 32 |
+
+Time per frame (ms, SwiftShader on the CPU, so only the before/after ratio means anything; lower is better):
+
+| | Low | Medium | High |
+| --- | --- | --- | --- |
+| dpr 1, before -> after | 84 -> 79 | 103 -> 87 | 198 -> 157 |
+| dpr 2, before -> after | 83 -> 137 | 200 -> 166 | 603 -> 519 |
+
+- At dpr 1 every level is faster (fewer draw calls), Low included even with its new bloom. Low at dpr 2 is slower
+  because it now renders at ratio 1.5 (2.25x the pixels) as decided; Auto lowers the resolution if a phone can't hold it.
+  The quarter-resolution 3-level bloom itself is small next to that (at the same ratio Low is still 6% faster than before).
+- Screenshots (979x360 at dpr 1, 2, 2.34): High looks the same apart from the outlines; Low now has Medium's haze and
+  brightness (full-frame average within 0.5 of 255 of Medium; before: about 14 darker).
+- Program count: 31-32 on every level, unchanged after 6 level switches (before: 31 -> 51 after the first Low <-> Medium switch).
 
 ## Plan shape
 
