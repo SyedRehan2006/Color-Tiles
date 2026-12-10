@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { rigCar } from "./carRig";
+import { viewportUniform } from "./lineScale";
 import { addOutline, merge, partsMaterial, placed, withColor, withEdges, withSurf, type Surf } from "./carParts";
 
 // Retro-futuristic JDM cars for the neon themes, built in code (no model files, so no download).
@@ -86,6 +87,73 @@ function getWheelGeo() {
 const hiddenMat = new THREE.MeshBasicMaterial({ visible: false });
 const wheelMatsBlurred = [partsMaterial, hiddenMat];
 const blurColor = new THREE.Color(0x7068dc).multiplyScalar(0.8); // unlit, so darker than the rim to match how the lit rim looks
+
+// Thin glowing parts (the sill stripes, the underglow plate seen edge-on): a long box whose cross-section can be
+// around a pixel or less on screen (a car across the platform on Low/Medium, no MSAA). Then some columns of pixels get
+// it twice and some not at all, and it breaks into dashes. So the lights shader (keepThinPartsVisible) draws it like
+// the outlines: the box is widened across its length by a pixel on each side, and each pixel shows only the part of
+// the real (unwidened) box it covers. The same light in every column, an unbroken line at any distance (W2G).
+// Each vertex carries aThin = (x, y offset from the box's long axis, which runs along z; 0 = not a thin part) and
+// aThinHalf = the cross-section's half size (x, y).
+function withThin(g: THREE.BufferGeometry, cx = 0, cy = 0, hx = 0, hy = 0) {
+  const pos = g.getAttribute("position");
+  const thin = new Float32Array(pos.count * 2);
+  const half = new Float32Array(pos.count * 2);
+  if (hx > 0) {
+    for (let i = 0; i < pos.count; i++) {
+      thin[i * 2] = pos.getX(i) - cx;
+      thin[i * 2 + 1] = pos.getY(i) - cy;
+      half[i * 2] = hx;
+      half[i * 2 + 1] = hy;
+    }
+  }
+  g.setAttribute("aThin", new THREE.BufferAttribute(thin, 2));
+  g.setAttribute("aThinHalf", new THREE.BufferAttribute(half, 2));
+  return g;
+}
+
+// The lights material's shader addition (one function for all cars, so they share one program). In the vertex shader:
+// how thick the box's cross-section looks across its length on screen (in render pixels, uViewport); the offset from
+// the long axis is scaled so it is 2 pixels thicker, and each vertex passes its distance across the box in pixels. The
+// fragment shader keeps the part of its pixel that lies inside the real thickness.
+function keepThinPartsVisible(shader: THREE.WebGLProgramParametersWithUniforms) {
+  shader.uniforms.uViewport = viewportUniform;
+  shader.vertexShader = shader.vertexShader
+    .replace(
+      "#include <common>",
+      `#include <common>
+      attribute vec2 aThin;
+      attribute vec2 aThinHalf;
+      uniform vec2 uViewport;
+      varying vec2 vThin;
+      vec2 thinPx(vec3 p, vec2 c) { vec4 q = projectionMatrix * modelViewMatrix * vec4(p, 1.0); return (q.xy / q.w - c) * 0.5 * uViewport; }`,
+    )
+    .replace(
+      "#include <begin_vertex>",
+      `#include <begin_vertex>
+      vThin = vec2(0.0, 1e4); // (pixels across the box, the box's real thickness in pixels); not a thin part: all in
+      if (aThinHalf.x > 0.0) {
+        vec3 axisP = transformed - vec3(aThin, 0.0); // the point on the long axis
+        vec4 c4 = projectionMatrix * modelViewMatrix * vec4(axisP, 1.0);
+        vec2 c = c4.xy / c4.w;
+        vec2 along = thinPx(axisP + vec3(0.0, 0.0, 0.1), c);
+        vec2 n = normalize(vec2(-along.y, along.x) + 1e-6); // across the box on screen
+        float thick = 2.0 * (abs(dot(thinPx(axisP + vec3(aThinHalf.x, 0.0, 0.0), c), n)) + abs(dot(thinPx(axisP + vec3(0.0, aThinHalf.y, 0.0), c), n)));
+        float grow = (thick + 2.0) / max(thick, 1e-3);
+        transformed = axisP + vec3(aThin * grow, 0.0);
+        vThin = vec2(dot(thinPx(transformed, c), n), thick);
+      }`,
+    );
+  shader.fragmentShader = shader.fragmentShader
+    .replace("#include <common>", "#include <common>\nvarying vec2 vThin;")
+    .replace(
+      "#include <color_fragment>",
+      // the part of this pixel (1 px across) inside the box's real thickness
+      "#include <color_fragment>\ndiffuseColor.rgb *= clamp(min(vThin.x + 0.5, vThin.y * 0.5) - max(vThin.x - 0.5, -vThin.y * 0.5), 0.0, 1.0);",
+    )
+    // already smooth: marked in the alpha so the final pass keeps FXAA off it (like the outlines, see postFx.ts)
+    .replace("#include <opaque_fragment>", "#include <opaque_fragment>\nif (vThin.y < 1e3) gl_FragColor.a = 0.0;");
+}
 
 // The merged meshes of one car kind (shared by every car of that kind, never disposed)
 interface KindGeos {
@@ -176,7 +244,7 @@ function buildKind(kind: RetroKind): KindGeos {
   const trimPart = (g: THREE.BufferGeometry, x: number, y: number, z: number) => parts.push(withSurf(placed(g, x, y, z), TRIM));
 
   // Glowing stripe along the paint split, between the wheels
-  const stripes = [-1, 1].map((sx) => placed(box(0.02, 0.022, 0.62), sx * 0.455, 0.05, 0));
+  const stripes = [-1, 1].map((sx) => withThin(placed(box(0.02, 0.022, 0.62), sx * 0.455, 0.05, 0), sx * 0.455, 0.05, 0.01, 0.011));
 
   // Mirrors
   const mirrorZ = -(s.cabin[0][0] - 0.06);
@@ -216,9 +284,9 @@ function buildKind(kind: RetroKind): KindGeos {
   trimPart(box(0.9, 0.03, 0.12), 0, -0.14, -1.0); // front splitter
 
   // Underglow in the car's color
-  const glow = [placed(box(0.9, 0.02, 1.8), 0, -0.235, 0)];
+  const glow = [withThin(placed(box(0.9, 0.02, 1.8), 0, -0.235, 0), 0, -0.235, 0.45, 0.01)];
 
-  return { paint: merge(paint), parts: merge(parts), head, stripes, glow, tail: merge(tail), tailY };
+  return { paint: merge(paint), parts: merge(parts), head: head.map((h) => withThin(h)), stripes, glow, tail: merge(tail), tailY };
 }
 
 // Two-tone paint: `upper` above the split line (just above the sill), `lower` below it, plus the outlines in `accent`
@@ -268,6 +336,7 @@ export function makeRetroCar(kind: RetroKind, color: number): THREE.Group {
     ...geos.glow.map((p) => withColor(p.clone(), glowColor)),
   ]);
   const lightsMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
+  lightsMat.onBeforeCompile = keepThinPartsVisible;
   g.userData.disposables = [paint, tail, lightsMat, lightsGeo];
 
   mesh(g, geos.paint, paint);

@@ -54,6 +54,7 @@ import { initTestFullscreen } from "./ui/testFullscreen";
 import { CAMERA_PARAMS, fairFov } from "./render/chaseCamera";
 import { initPlatform, platform as portal } from "./platform/platform"; // "portal": main.ts already has a tile "platform"
 import { setLineScale } from "./render/lineScale";
+import { outlineMsaaUniform } from "./render/carParts";
 import { autoInfo, getFrameCap, getLevelSpec, getRenderRatio, initQuality, onQualityChange, qualityFrame, qualityLabel, setSafeToSwitch, type LevelSpec } from "./render/quality";
 import { BlobShadows } from "./render/blobShadows";
 import { PERF, PerfOverlay } from "./ui/perfOverlay";
@@ -897,7 +898,8 @@ function applyRenderSize() {
   renderer.setSize(window.innerWidth, window.innerHeight);
   postFx.setSize(window.innerWidth, window.innerHeight, appliedRatio);
   synthWorld.setPixelRatio(appliedRatio);
-  setLineScale(appliedRatio, window.devicePixelRatio || 1); // shader line widths stay the same on screen (lineScale.ts)
+  // shader line widths stay the same on screen (lineScale.ts); thin car parts stay a pixel thick
+  setLineScale(appliedRatio, window.devicePixelRatio || 1, renderer.domElement.width, renderer.domElement.height);
 }
 window.addEventListener("resize", applyRenderSize);
 
@@ -907,6 +909,7 @@ function applyQuality() {
   const spec = getLevelSpec();
   carFx.setQuality(spec.fx); // before applyLook: it gates the tire effects
   postFx.setQuality(spec);
+  outlineMsaaUniform.value = spec.msaa > 0 ? 1 : 0; // car outlines: silhouettes drawn for MSAA or not (carParts.ts)
   applyShadowQuality(spec);
   applyLook();
   applyRenderSize();
@@ -1536,6 +1539,10 @@ if (import.meta.env.DEV) {
     info: () => ({ geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? 0 }),
     scene: () => scene, // for test scripts (e.g. which objects are drawn for the first time)
     renderer: () => renderer,
+    // Graphics tests (W2G outline measurement): the camera, the cars and one post-chain frame on demand
+    camera: () => camera,
+    racers: () => racers,
+    postFx: () => postFx,
   };
 }
 animate();

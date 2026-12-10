@@ -217,12 +217,18 @@ export function withEdges(g: THREE.BufferGeometry, outline: boolean, bevel = 0, 
 // half of it; on an outer silhouette the one visible face draws all of it.
 export const OUTLINE_PX = 1;
 
+// 1 when the scene image has MSAA (High), set by main.ts on each level change. Shared by every paint material, so
+// switching levels changes no shader. With MSAA the pixels just outside a silhouette are drawn too (partly covered), so
+// the silhouette keeps the plain line there (see addOutline).
+export const outlineMsaaUniform = { value: 0 };
+
 // The car outline, for a lit material's shader: call from onBeforeCompile with the line color (a Color object the
 // caller keeps). Mixes the line over the finished surface color (before fog, like the old line meshes).
 export function addOutline(shader: THREE.WebGLProgramParametersWithUniforms, accent: THREE.Color) {
   shader.uniforms.uAccent = { value: accent };
   shader.uniforms.uOutlineW = { value: OUTLINE_PX };
   shader.uniforms.uLineScale = lineScaleUniform;
+  shader.uniforms.uOutlineMsaa = outlineMsaaUniform;
   shader.vertexShader = shader.vertexShader
     .replace(
       "#include <common>",
@@ -243,7 +249,7 @@ export function addOutline(shader: THREE.WebGLProgramParametersWithUniforms, acc
   shader.fragmentShader = shader.fragmentShader
     .replace(
       "#include <common>",
-      "#include <common>\nuniform vec3 uAccent;\nuniform float uOutlineW;\nvarying vec3 vEdge;\nvarying vec3 vSil;\n" + LINE_GLSL,
+      "#include <common>\nuniform vec3 uAccent;\nuniform float uOutlineW;\nuniform float uOutlineMsaa;\nvarying vec3 vEdge;\nvarying vec3 vSil;\n" + LINE_GLSL,
     )
     .replace(
       "#include <opaque_fragment>",
@@ -254,10 +260,24 @@ export function addOutline(shader: THREE.WebGLProgramParametersWithUniforms, acc
         vec3 ey = dFdy(vEdge);
         vec3 ed = abs(vEdge) / max(sqrt(ex * ex + ey * ey), vec3(1e-6));
         vec2 lw = linePx(uOutlineW);
-        vec3 hw = lw.x * mix(vec3(0.5), vec3(1.0), vSil); // half on a fold, all of it on a silhouette
-        vec3 cov = 1.0 - smoothstep(hw - 0.5, hw + 0.5, ed);
-        float line = max(max(cov.x, cov.y), cov.z) * lw.y;
+        // Fold: each face draws half the width; the two halves always add up to one line wherever it falls between
+        // pixel centres (the two smoothstep ramps sum to 1).
+        vec3 covFold = 1.0 - smoothstep(vec3(lw.x * 0.5 - 0.5), vec3(lw.x * 0.5 + 0.5), ed);
+        // Silhouette (W2G): only this face's pixels exist, so the line is the band [0, width] inside the edge, each
+        // pixel getting the part of the band it covers. The part a pixel beyond the edge would have covered (that pixel
+        // isn't drawn: its centre is outside the face) goes to the first pixel inside (distance under 1). Then the
+        // line's total light is the same at any sub-pixel position. (Before, it swung between 0.5x and 1.5x as the edge
+        // slid across a pixel: bright and dim stretches along one slanted line, shimmer when the car moved slightly.)
+        // With MSAA (High) the pixels beyond the edge are drawn too, partly covered: there the line is as it was.
+        vec3 band = min(ed + 0.5, vec3(lw.x));
+        vec3 covSil = mix(clamp(band - ed + 0.5, 0.0, 1.0), min(band, 1.0), 1.0 - step(1.0, ed));
+        covSil = mix(covSil, 1.0 - smoothstep(vec3(lw.x - 0.5), vec3(lw.x + 0.5), ed), uOutlineMsaa);
+        vec3 cov = mix(covFold, covSil, vSil);
+        float covMax = max(max(cov.x, cov.y), cov.z);
+        float line = covMax * lw.y;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uAccent, line);
+        // Mark the outline in the alpha (1 = none): the final pass then keeps FXAA off this already smooth line
+        gl_FragColor.a = min(gl_FragColor.a, 1.0 - covMax);
       }`,
     );
 }

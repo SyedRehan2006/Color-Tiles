@@ -188,6 +188,76 @@ Time per frame (ms, SwiftShader on the CPU, so only the before/after ratio means
   brightness (full-frame average within 0.5 of 255 of Medium; before: about 14 darker).
 - Program count: 31-32 on every level, unchanged after 6 level switches (before: 31 -> 51 after the first Low <-> Medium switch).
 
+## Built in W2G (2026-12-11): even car outlines and glow
+
+Spec: `docs/release/impl/W2G_outline-shimmer.md`. Problem (Nothing 2a, Medium): the thin car outlines were bright in some
+stretches and dim in others, and the glow shimmered a little even with the car standing still. Measured first, then
+fixed what the numbers showed, one cause at a time:
+
+- **Bloom skipped pixels (the main cause of the uneven, shimmering glow).** `UnrealBloomPass` draws its bright image at
+  half the size it is given, and Medium/Low give it half/a quarter of the screen, so one bright texel stands for 4x4
+  (Medium) or 8x8 (Low) scene pixels, but it was read with one bilinear tap (the middle 2x2 only). A 1-pixel outline
+  counted fully, partly or not at all depending on where it fell. Now the bright pass averages a grid of bilinear taps
+  that covers the whole block (`fixBloomInput` in `postFx.ts`): 1 tap on High (unchanged), 2x2 on Medium, 4x4 on Low.
+  The smaller blur levels were fine (they read an already blurred image).
+- **FXAA re-smoothed the outline** (Low/Medium). It blurred the already anti-aliased line differently along its length
+  (it took ~15% of the line's light and made it wider). The paint shader now marks outline pixels in the scene image's
+  alpha (`addOutline` in `carParts.ts`), the bloom keeps that alpha when it adds its glow, and the final pass fades FXAA
+  out on and next to marked pixels. No extra taps: the alpha comes with the 5 taps FXAA reads anyway. Checked: nothing
+  else in the scene writes alpha below 1 (only the car outline pixels are marked).
+- **Silhouette lines changed brightness with the sub-pixel position.** On a silhouette only the car's own pixels exist,
+  so the old line's total light swung between about 0.5x and 1.5x as the edge slid across a pixel. Now the line is the
+  band one pixel wide inside the edge, and the part a missing pixel would have drawn goes to the first pixel inside: the
+  same light at any position. Only without MSAA: on High (MSAA draws the pixels past the edge) the line is as before
+  (`outlineMsaaUniform`, set per level, a uniform so no shader changes).
+- **Blending in linear light (spec cause 3): not a cause here.** Tested by halving the outline colour (so nothing clips):
+  the variation along lines stayed the same (0.048 vs 0.052), so the blending was left as it is.
+- **Sill stripe and underglow dashes.** These thin glowing boxes are drawn like the outlines now
+  (`keepThinPartsVisible` in `retroCars.ts`): each box is widened by a pixel on each side across its length, and each
+  pixel shows only the part of the real box it covers, so the line is unbroken and its light stays the same at any
+  distance. They are also marked so FXAA leaves them alone. The render size for this comes in a shared uniform
+  (`viewportUniform` in `lineScale.ts`, set in `applyRenderSize`).
+
+### W2G measurements (headless Chrome, SwiftShader, 975x462 css px at dpr 2.34375 like the Nothing 2a; render 1462x693 on Low/Medium)
+
+Dev-only test (`__app.camera/racers/postFx` hooks): the player's car standing still, 4 camera views (rear, side, front,
+and a far side view where the sill stripe is under a pixel thick), each moved in 16 sub-pixel steps across one render
+pixel. Each frame is drawn with and without the outlines, the lights and the bloom, so the outline, its glow and the
+stripe are measured on their own, along 15-24 outline edges per level. Numbers are the coefficient of variation
+(std/mean, lower = more even): **along** a line (per 6-pixel segment; per pixel column for the stripe) and **across** the
+16 steps (the same segment as the car moves by a fraction of a pixel: the shimmer).
+
+| | Low before -> after | Medium before -> after | High before -> after |
+| --- | --- | --- | --- |
+| Outline light, along | 0.086 -> 0.063 | 0.089 -> 0.063 | 0.047 -> 0.046 |
+| Outline light, across steps | 0.075 -> 0.061 | 0.080 -> 0.061 | 0.040 -> 0.039 |
+| - silhouettes, along | 0.099 -> 0.080 | 0.113 -> 0.080 | 0.071 -> 0.071 |
+| - folds, along | 0.080 -> 0.049 | 0.080 -> 0.049 | 0.035 -> 0.035 |
+| Outline peak, along | 0.075 -> 0.065 | 0.077 -> 0.065 | 0.052 -> 0.052 |
+| Glow, along | 0.159 -> 0.072 | 0.164 -> 0.099 | 0.094 -> 0.094 |
+| Glow, across steps | 0.115 -> 0.029 | 0.087 -> 0.036 | 0.016 -> 0.016 |
+| Glow, whole line across steps | 0.092 -> 0.017 | 0.050 -> 0.017 | 0.007 -> 0.007 |
+| Sill stripe, along (per column) | 0.209 -> 0.071 | 0.209 -> 0.071 | 0.066 -> 0.043 |
+| Sill stripe far away, along (max/min) | 0.303 -> 0.128 (6.3 -> 1.9) | 0.303 -> 0.128 (6.3 -> 1.9) | 0.075 -> 0.062 |
+
+Look kept:
+- Outline width and brightness: the line's total brightness on screen (sum of screen values across it) is unchanged
+  (Medium 0.675 -> 0.679, Low 0.682 -> 0.680). Without FXAA's extra blur it is a bit crisper: width (spread) 0.57 ->
+  0.37 render px, peak 0.39 -> 0.48. High's own line is 0.37 High px wide, so Low/Medium are now closer to High.
+- Glow brightness: the bloom's share of the picture around the car is unchanged within 2% (Medium 0.152 -> 0.149,
+  Low 0.205 -> 0.202, High 0.156 -> 0.155, linear light).
+- Draw calls and shader programs unchanged (Low 51 / 28, Medium 160 / 32, High 161 / 32 in this scene).
+
+Frame cost (ms per frame, SwiftShader on the CPU, so only before/after means anything; median of 30 frames at the chase
+view, the old and new build run in turn): Medium 206 -> 207, High 668 -> 654, Low 170 -> 183 in the first set but
+182 -> 182 in a second set (two more runs each, in which the bloom and FXAA were also switched off in turn: the bloom
+costs Low 0-6 ms in both builds). All within the run-to-run noise (about +-7%).
+
+Left as it is (needs the phone to judge): silhouettes still vary more than folds on Low/Medium (0.080 vs 0.049 along a
+line; High 0.071), partly because the car's edge itself is not anti-aliased without MSAA, and FXAA is now kept off the
+outline pixels. Seen in the far-view crops but not part of this fix: small speckles on the car's lower side panel
+(look like shadow-map acne; they are not the outline or the stripe).
+
 ## Plan shape
 
 1. Add a dev-only performance readout (fps, frame time, draw calls, memory) and measure a baseline on real devices.

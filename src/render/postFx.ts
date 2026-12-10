@@ -68,23 +68,35 @@ const FinalShader = {
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 
     // One scene pixel in screen colors (Clean + Output)
-    vec3 src(vec2 uv) {
-      vec3 c = texture2D(tDiffuse, uv).rgb;
+    vec3 toScreen(vec3 c) {
       if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
       c = clamp(c, 0.0, 64.0);
       return sRGBTransferOETF(vec4(c, 1.0)).rgb;
     }
+    vec3 src(vec2 uv) { return toScreen(texture2D(tDiffuse, uv).rgb); }
 
     // FXAA (the small "FXAA 3 console" version): 5 brightness taps to find an edge and its direction, then a few taps
     // along it. Flat areas return after the first 5 taps.
+    // The car outlines are already anti-aliased in the paint shader, which marks their pixels in the scene image's alpha
+    // (1 = no outline, 0 = full outline, see addOutline in carParts.ts). Where any of the 5 first taps is an outline
+    // pixel, FXAA is faded out, so it doesn't smear the line a second time (W2G: that made the line's brightness change
+    // along its length and from frame to frame). Costs nothing: the alpha comes with taps that are read anyway.
     float lum(vec3 c) { return dot(min(c, vec3(1.0)), vec3(0.299, 0.587, 0.114)); }
     vec3 fxaa(vec2 uv) {
-      vec3 m = src(uv);
+      vec4 tM = texture2D(tDiffuse, uv);
+      vec4 tNW = texture2D(tDiffuse, uv + vec2(-1.0, -1.0) * uTexel);
+      vec4 tNE = texture2D(tDiffuse, uv + vec2(1.0, -1.0) * uTexel);
+      vec4 tSW = texture2D(tDiffuse, uv + vec2(-1.0, 1.0) * uTexel);
+      vec4 tSE = texture2D(tDiffuse, uv + vec2(1.0, 1.0) * uTexel);
+      vec3 m = toScreen(tM.rgb);
+      float minA = min(tM.a, min(min(tNW.a, tNE.a), min(tSW.a, tSE.a)));
+      float keep = clamp(1.0 - (1.0 - minA) * 4.0, 0.0, 1.0); // 0 on or next to an outline (a quarter covered is enough)
+      if (keep <= 0.0) return m;
       float lM = lum(m);
-      float lNW = lum(src(uv + vec2(-1.0, -1.0) * uTexel));
-      float lNE = lum(src(uv + vec2(1.0, -1.0) * uTexel));
-      float lSW = lum(src(uv + vec2(-1.0, 1.0) * uTexel));
-      float lSE = lum(src(uv + vec2(1.0, 1.0) * uTexel));
+      float lNW = lum(toScreen(tNW.rgb));
+      float lNE = lum(toScreen(tNE.rgb));
+      float lSW = lum(toScreen(tSW.rgb));
+      float lSE = lum(toScreen(tSE.rgb));
       float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
       float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
       if (lMax - lMin < max(0.0312, lMax * 0.125)) return m;
@@ -95,7 +107,7 @@ const FinalShader = {
       vec3 a = 0.5 * (src(uv + dir * (1.0 / 3.0 - 0.5)) + src(uv + dir * (2.0 / 3.0 - 0.5)));
       vec3 b = a * 0.5 + 0.25 * (src(uv - dir * 0.5) + src(uv + dir * 0.5));
       float lB = lum(b);
-      return (lB < lMin || lB > lMax) ? a : b;
+      return mix(m, (lB < lMin || lB > lMax) ? a : b, keep);
     }
     vec3 base(vec2 uv) { return uFxaa > 0.5 ? fxaa(uv) : src(uv); }
 
@@ -173,15 +185,40 @@ const FinalShader = {
   `,
 };
 
-// The bloom's bright-pass reads the raw scene: clean bad pixels there too (what the old Clean pass did for the bloom)
-function cleanBloomInput(bloom: UnrealBloomPass) {
+// The bloom's bright-pass reads the raw scene, and two fixes go into it:
+// 1. Clean bad pixels (what the old Clean pass did for the bloom), so one NaN can't smear into a black patch.
+// 2. Read every scene pixel (W2G). UnrealBloomPass draws its bright image at half of the size it is given, and Medium
+//    / Low give it half / a quarter of the screen: one bright texel then stands for 4x4 (Medium) or 8x8 (Low) scene
+//    pixels, but the original reads it with one bilinear tap, which only sees the middle 2x2. A 1-pixel car outline fell
+//    on rows that counted fully, partly or not at all, so its glow went bright and dim along the line and shimmered when
+//    the car moved by a fraction of a pixel. Now each bright texel averages an n x n grid of bilinear taps (each tap
+//    averages 2x2 pixels) that covers its whole block: 1 tap on High (unchanged), 2x2 on Medium, 4x4 on Low.
+//    The bright image is small (Medium 366x174 on a phone), so the extra taps cost next to nothing.
+function fixBloomInput(bloom: UnrealBloomPass) {
   const m = bloom.materialHighPassFilter;
-  m.fragmentShader = m.fragmentShader.replace(
-    "vec4 texel = texture2D( tDiffuse, vUv );",
-    "vec4 texel = texture2D( tDiffuse, vUv );\n" +
-      "if (any(isnan(texel.rgb)) || any(isinf(texel.rgb))) texel.rgb = vec3(0.0);\n" +
-      "texel.rgb = min(texel.rgb, vec3(64.0));",
-  );
+  m.uniforms.uBrightSize = { value: new THREE.Vector2(1, 1) }; // the bright image's size in texels (set in setSize)
+  m.fragmentShader = m.fragmentShader
+    .replace("varying vec2 vUv;", "varying vec2 vUv;\nuniform vec2 uBrightSize;")
+    .replace(
+      "vec4 texel = texture2D( tDiffuse, vUv );",
+      `vec4 texel = vec4(0.0);
+      {
+        vec2 srcSize = vec2(textureSize(tDiffuse, 0));
+        vec2 n = clamp(ceil(srcSize / uBrightSize * 0.5 - 0.05), 1.0, 4.0); // bilinear taps per axis
+        for (int j = 0; j < 4; j++) {
+          if (float(j) >= n.y) break;
+          for (int i = 0; i < 4; i++) {
+            if (float(i) >= n.x) break;
+            vec2 o = (vec2(float(i), float(j)) + 0.5) / n - 0.5; // -0.5..0.5 across this bright texel
+            vec4 t = texture2D(tDiffuse, vUv + o / uBrightSize);
+            if (any(isnan(t.rgb)) || any(isinf(t.rgb))) t.rgb = vec3(0.0);
+            t.rgb = min(t.rgb, vec3(64.0));
+            texel += t;
+          }
+        }
+        texel /= n.x * n.y;
+      }`,
+    );
   m.needsUpdate = true;
 }
 
@@ -219,11 +256,23 @@ export function createPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   const composer = new EffectComposer(renderer, target);
   composer.setSize(width, height);
   const bloom = new UnrealBloomPass(new THREE.Vector2(width, height), 0.9, 0.5, 0.9);
-  cleanBloomInput(bloom);
+  fixBloomInput(bloom);
+  // The bloom is added onto the scene image: add the color only and keep the image's alpha, which marks the car
+  // outline pixels for the final pass (FXAA leaves them alone)
+  const bm = bloom.blendMaterial;
+  bm.blending = THREE.CustomBlending;
+  bm.blendEquation = THREE.AddEquation;
+  bm.blendSrc = THREE.OneFactor;
+  bm.blendDst = THREE.OneFactor;
+  bm.blendSrcAlpha = THREE.ZeroFactor;
+  bm.blendDstAlpha = THREE.OneFactor;
   // Half-resolution bloom (Medium): the composer hands every pass the full size; the bloom takes a fraction of it
   let bloomScale = 1;
   const bloomSetSize = bloom.setSize.bind(bloom);
-  bloom.setSize = (w: number, h: number) => bloomSetSize(Math.max(2, Math.round(w * bloomScale)), Math.max(2, Math.round(h * bloomScale)));
+  bloom.setSize = (w: number, h: number) => {
+    bloomSetSize(Math.max(2, Math.round(w * bloomScale)), Math.max(2, Math.round(h * bloomScale)));
+    bloom.materialHighPassFilter.uniforms.uBrightSize.value.set(bloom.renderTargetBright.width, bloom.renderTargetBright.height);
+  };
   const finalPass = new ShaderPass(FinalShader);
   finalPass.needsSwap = false; // always the last pass, drawn to the screen: the second buffer is never needed
   const u = finalPass.uniforms;

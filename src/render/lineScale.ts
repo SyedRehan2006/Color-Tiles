@@ -11,10 +11,16 @@ import { LEVELS } from "./quality";
 // One uniform object shared by every line material (put this same object in each material's uniforms)
 export const lineScaleUniform = { value: 1 };
 
+// The render size in pixels (x, y), for vertex shaders that keep thin parts at least a pixel thick (the cars' sill
+// stripes and underglow, retroCars.ts). Shared like lineScaleUniform.
+export const viewportUniform = { value: { x: 1, y: 1 } };
+
 // main.ts calls this whenever the render pixel ratio changes (level, dynamic resolution, resize)
-export function setLineScale(renderRatio: number, dpr: number) {
+export function setLineScale(renderRatio: number, dpr: number, renderWidth = 1, renderHeight = 1) {
   const high = Math.min(dpr, LEVELS.high.maxRatio);
   lineScaleUniform.value = renderRatio / Math.max(0.1, high);
+  viewportUniform.value.x = Math.max(1, renderWidth);
+  viewportUniform.value.y = Math.max(1, renderHeight);
 }
 
 // GLSL: declares uLineScale and linePx(px): x = the width to draw in this frame's render pixels (never under 1),
