@@ -1059,6 +1059,9 @@ let frameDue = 0;
 // ?perf match report: when a match starts and ends (read from the match state each frame)
 let perfLive = false;
 let perfClock = 0;
+let perfSteps = 0; // physics steps run this frame (the hitch log shows them)
+// What the game is doing, for the hitch log (only read on a slow frame)
+perf?.setLabel(() => (BLUR ? appState : `${appState} ${rounds.state} round ${rounds.round} ${rounds.timeLeft.toFixed(1)}s, ${lastAlive} alive`));
 
 // Dev only: the frame-rate test and quality checks read the cars from a script (window.__perf)
 if (import.meta.env.DEV) {
@@ -1122,7 +1125,9 @@ function animate() {
     r.setKnock(settings.knockOffCars);
   }
 
+  perfSteps = 0;
   while (accumulator >= FIXED_DT) {
+    perfSteps++;
     if (appState === "menu") {
       menuTick(); // no match logic in the menu
       accumulator -= FIXED_DT;
@@ -1499,7 +1504,7 @@ function animate() {
 
   if (postFx.enabled) postFx.render(now / 1000);
   else renderer.render(scene, camera);
-  perf?.frame(rawDt, appState === "playing" && perfLive); // after the render: it reads this frame's draw calls
+  perf?.frame(rawDt, appState === "playing" && perfLive, performance.now() - now, perfSteps); // after the render: it reads this frame's draw calls
   if (!firstFrameDrawn) {
     // The world is on screen (shaders compiled): loading is over
     firstFrameDrawn = true;

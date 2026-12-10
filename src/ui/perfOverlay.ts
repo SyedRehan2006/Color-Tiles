@@ -51,6 +51,14 @@ export class PerfOverlay {
   // match-end report is built mid-frame) gave 0 draw calls / 0 triangles.
   private calls = 0;
   private tris = 0;
+  // Hitch log: every slow frame in the match, with what the game was doing and where the time went
+  private label: () => string = () => "";
+  private hitches: string[] = [];
+  private hitchCount = 0;
+  private prevWork = 0;
+  private prevSteps = 0;
+  private prevHeap = 0;
+  private cadence = [0, 0, 0, 0, 0]; // frames under 12, 12-20, 20-29, 29-40, over 40 ms
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.renderer = renderer;
@@ -81,8 +89,38 @@ export class PerfOverlay {
     this.gpu = isGpuHidden() ? `hidden by browser (reports "${getGpuName()}")` : getGpuName();
   }
 
+  // What the game is doing right now (main.ts gives it); only read on a slow frame
+  setLabel(fn: () => string) {
+    this.label = fn;
+  }
+
   // Once per drawn frame, with its real duration in seconds. `playing`: a match is running (not paused, not over).
-  frame(dt: number, playing: boolean) {
+  // `work`: ms this frame spent in our code (update + render calls), `steps`: physics steps it ran.
+  frame(dt: number, playing: boolean, work = 0, steps = 0) {
+    const mem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+    const heap = mem ? mem.usedJSHeapSize / 1048576 : 0;
+    const ms = dt * 1000;
+    if (playing && this.inMatch && dt < 1) {
+      const c = this.cadence;
+      c[ms < 12 ? 0 : ms < 20 ? 1 : ms < 29 ? 2 : ms < 40 ? 3 : 4]++;
+      // Slow = 1.5x the frame the cap asks for (25 ms at 60, 50 ms at 30); unlimited counts from 25 ms too
+      const cap = getFrameCap();
+      if (ms > (cap === 30 ? 50 : 25)) {
+        this.hitchCount++;
+        if (this.hitches.length < 60) {
+          const t = this.matchTime;
+          const gc = this.prevHeap - heap > 0.5 ? `, heap fell ${(this.prevHeap - heap).toFixed(1)} MB (memory clean-up)` : "";
+          this.hitches.push(
+            `  ${Math.floor(t / 60)}:${Math.floor(t % 60).toString().padStart(2, "0")}  ${ms.toFixed(0)} ms` +
+              `  | our code: frame before ${this.prevWork.toFixed(1)} ms (${this.prevSteps} steps), this ${work.toFixed(1)} ms (${steps} steps)${gc}` +
+              `  | ${this.label()}`,
+          );
+        }
+      }
+    }
+    this.prevWork = work;
+    this.prevSteps = steps;
+    if (heap) this.prevHeap = heap;
     this.calls = this.renderer.info.render.calls; // called right after the render: this frame's counts
     this.tris = this.renderer.info.render.triangles;
     this.frames[this.head] = dt * 1000;
@@ -117,6 +155,9 @@ export class PerfOverlay {
     this.bucketTime = 0;
     this.bucketFrames = 0;
     this.buckets = [];
+    this.hitches = [];
+    this.hitchCount = 0;
+    this.cadence = [0, 0, 0, 0, 0];
   }
 
   // The match is over: build its report and show it
@@ -176,7 +217,10 @@ export class PerfOverlay {
     return (
       `Match: ${mm}:${ss} played, ${this.matchFrames} frames, avg ${avg.toFixed(1)} fps, worst ${this.matchWorst.toFixed(1)} ms, ` +
       `${this.matchSlow} frames over 33 ms\n` +
-      `fps per ${BUCKET} s: ${this.buckets.map((b) => b.toFixed(0)).join(" ") || "-"}`
+      `fps per ${BUCKET} s: ${this.buckets.map((b) => b.toFixed(0)).join(" ") || "-"}\n` +
+      `Frame times: under 12 ms ${this.cadence[0]}, 12-20 ${this.cadence[1]}, 20-29 ${this.cadence[2]}, 29-40 ${this.cadence[3]}, over 40 ${this.cadence[4]}\n` +
+      `Slow frames: ${this.hitchCount}${this.hitchCount > this.hitches.length ? ` (first ${this.hitches.length} listed)` : ""}` +
+      (this.hitches.length ? `\n${this.hitches.join("\n")}` : "")
     );
   }
 
