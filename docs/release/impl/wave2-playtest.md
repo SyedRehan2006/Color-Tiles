@@ -57,6 +57,11 @@ and blink as the car moves. High hides it with 4x MSAA. Also seen on PC Medium.
 - HUD sizes are fixed desktop pixels: the colour card is ~20% of a 360 px tall screen.
 - A 436 ms hitch on Medium at a round start (1% low 10): probably a first-time shader compile.
 
+**Decided 2026-12-10:** no UI fixes now; all UI (incl. making every screen fit every size) is Wave 3 (P5, from the
+existing drafts). For testing only: a fullscreen button on the GitHub copy (`src/ui/testFullscreen.ts`, touch
+devices, hidden whenever the CrazyGames SDK is active; CrazyGames forbids in-game fullscreen buttons). Remove it
+with the GitHub copy before Full Launch.
+
 ## Fix list
 
 1. Auto: also count stutter (1% low / frames over 25 ms), not only the average. The 780M climbed to High at 66 avg / 26 1% low.
