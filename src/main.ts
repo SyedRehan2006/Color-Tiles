@@ -949,7 +949,9 @@ function applyRenderSize() {
   const c = renderer.domElement;
   c.style.width = `${(w * c.width) / pictureW}px`; // the picture's pictureW pixels span the window's w css pixels
   c.style.height = `${(h * c.height) / pictureH}px`;
-  synthWorld.setPixelRatio(appliedRatio);
+  // three.js sizes PointsMaterial points by the renderer's ratio (the top ratio): scaled back to the picture's ratio
+  synthWorld.setPixelRatio(appliedRatio, renderer.getPixelRatio());
+  combatFx?.setPixelRatio(appliedRatio, renderer.getPixelRatio());
   // shader line widths stay the same on screen (lineScale.ts); thin car parts stay a pixel thick
   setLineScale(appliedRatio, dpr, pictureW, pictureH);
 }
