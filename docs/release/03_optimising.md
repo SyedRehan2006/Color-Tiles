@@ -258,6 +258,70 @@ line; High 0.071), partly because the car's edge itself is not anti-aliased with
 outline pixels. Seen in the far-view crops but not part of this fix: small speckles on the car's lower side panel
 (look like shadow-map acne; they are not the outline or the stripe).
 
+## Code audit: the four techniques across the whole game (2026-12-11)
+
+Checked system by system: proximity-based activation, event-driven work, conditional execution, lazy evaluation.
+Context: on the Nothing 2a our own code takes 2-7 ms of a 16.7 ms frame; most of the cost is the GPU (pixels).
+
+| System | Prox. | Event | Cond. | Lazy | How |
+|---|---|---|---|---|---|
+| Rounds (`round.ts`) | - | yes | yes | yes | A timer per tick; all work at phase changes, told to others by callbacks (`onRoundStart`, `onTilesVanish`, `onTilesReturn`, `onRoamStart`). Target count, round time, shrink decided when the round starts. |
+| Floor (`tileGrid.ts`) | - | yes | yes | - | No colliders while driving: "is there floor here" is an array lookup, not a raycast. |
+| Falling off (`tumbleFloor.ts`) | yes | - | yes | yes | Tile colliders exist only around a car that is tumbling off an edge; none otherwise. Since 2026-12-11 it does nothing at all on ticks with no tumbling car. |
+| Driving (`carController.ts`) | - | - | yes | - | Every tick (must). Fallen cars' bodies are switched off. |
+| Bumps (`bump.ts`) | yes | - | yes | - | 36 pairs; a distance reject first, the box test (SAT) only for cars that nearly touch. |
+| Falls / lives (`main.ts`) | - | yes | yes | - | Height check per car per tick; life loss, match end, HUD only when it happens. |
+| Bots (`bot.ts`) | - | yes | yes | yes | Pick a tile once at round start (+ one possible change of mind); steer toward it the rest of the time. |
+| Camera | - | partly | yes | - | Follows every frame (must); the fall shake triggers once. |
+| Engine sounds (`carAudio.ts`) | yes | - | - | - | Your car + the 4 nearest others only; farther cars make no engine sound. Since 2026-12-11: updates at most 60/s, no new objects per frame. |
+| Music, sound effects | yes | yes | yes | yes | Music timer only while playing; intensity changes with "cars left"; effects only on events, quieter/panned by distance; all audio suspended while the tab is hidden. |
+| HUD (`hud.ts`) | - | yes | yes | - | Writes to the page only when a value changes (timer once a second). |
+| Input | - | yes | - | - | Browser key/touch events, no polling of every key. |
+| SDK (`platform/`) | - | yes | yes | yes | Loaded only on CrazyGames; nothing per frame. |
+| Effects (`carFx`, `tireFx`, `edgeFx`) | yes | yes | yes | - | Only near the camera (45 m / 30 m); per graphics level. LOD rule for cosmetics: `10_monetization.md`. |
+| Release build | - | - | yes | - | Dev panels, debug text, Blur mode and combat are not in the release file (checked). |
+
+Deliberate exceptions: the tile display re-checks its 100 tiles every frame (self-healing, cheap); car size / knock
+settings are read every tick but return at once when unchanged; driving cars never sleep in physics (a sleeping car
+would not fall when its tile vanishes); hidden effect shaders are compiled during loading on purpose (`warmUp`).
+
+Fixed 2026-12-11 (no new objects every physics tick, so less work for the browser's memory clean-up): the bots' view of the match and
+each bot's own car and driving input are reused objects (`main.ts`, `bot.ts`); the tumble floor reuses its set; the
+car lean check uses shared arrays (`racer.ts`); engine sound entries are reused (`carAudio.ts`).
+
+## Loading (measured 2026-12-11)
+
+Stages are marked in `main.ts` (`boot:*` performance marks) and listed in the `?perf` report ("Loading" line), so real
+devices report them too. Release build served locally, headless Chrome (SwiftShader), ms since the page opened:
+
+| Stage | No throttle | 4G (9 Mbps, 60 ms) + CPU 4x | Slow 4G (1.6 Mbps, 150 ms) + CPU 4x | Revisit (cached), no throttle |
+|---|---|---|---|---|
+| Page (HTML) | 28 | 158 | 339 | 10 |
+| Game file downloaded (1.85 MB gzip) | 209 | 1982 | 9931 | from cache |
+| Game file running | 240 | 2055 | 10016 | (+6 after page) |
+| Physics (Rapier WASM) ready | 324 | 2398 | 10397 | +118 |
+| CrazyGames SDK ready | 1595 | 2658 | 10910 | +330 |
+| World built (+ hidden shaders compiled) | 1875 | 3317 | 11711 | +497 |
+| First picture on screen | 2580 | 4067 | 12529 | +664 |
+
+What the game file is: 5.2 MB unpacked, of which **4.1 MB is the Rapier physics engine as base64 text** (a 3.08 MB
+WASM inside the JS). Three.js + the game itself are only 1.1 MB (289 KB gzip). Gzip: the inline physics is 1.60 MB,
+the same WASM as its own file 1.18 MB (brotli 0.85 MB).
+
+The order today: HTML -> game file (everything in one) -> it starts the SDK download and the physics start-up ->
+**waits for both** (SDK up to 3 s) -> builds the scene, cars, platform -> compiles the hidden effects' shaders ->
+first frame (compiles the visible shaders) -> loading text off, SDK `loadingStop`.
+
+Possible improvements (not built yet):
+1. **Physics as its own .wasm file** (`@dimforge/rapier3d` instead of `-compat`, or load the compat WASM from a file):
+   about 0.4 MB less to download (gzip), compiled while it downloads, cached separately from game updates.
+2. **Start the SDK and physics downloads with the page** (`<link rel="preload">` / the SDK script tag in the HTML of the
+   CrazyGames build), instead of after the game file has run.
+3. **Don't wait for the SDK before building the world:** build after physics is ready, wait for the SDK only before the
+   first frame. Saves up to the SDK's load time (0.3-1.3 s measured).
+4. **Compile the scene's shaders in parallel** (`renderer.compileAsync`, the browser's parallel shader compile) so the
+   first picture comes sooner.
+
 ## Plan shape
 
 1. Add a dev-only performance readout (fps, frame time, draw calls, memory) and measure a baseline on real devices.

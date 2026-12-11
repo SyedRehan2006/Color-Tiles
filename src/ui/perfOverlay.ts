@@ -24,6 +24,20 @@ const STYLE = `
 const RING = 600; // frame times kept for the live numbers (about 10 s at 60 fps)
 const BUCKET = 10; // s per bucket in the match report
 
+// Loading: when each stage finished, in ms since the page was opened (marks set in main.ts)
+function loadingText() {
+  const at = (name: string) => performance.getEntriesByName(name)[0]?.startTime;
+  const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  const game = performance.getEntriesByType("resource").find((e) => /\/assets\/main-.*\.js$/.test(e.name)) as PerformanceResourceTiming | undefined;
+  const f = (v: number | undefined) => (v === undefined ? "?" : `${Math.round(v)}`);
+  const kb = game && game.transferSize > 0 ? `, ${Math.round(game.transferSize / 1024)} KB` : game ? ", from cache" : "";
+  return (
+    `Loading (ms since the page opened): page ${f(nav?.responseEnd)}, game file ${f(game?.responseEnd)}${kb}, ` +
+    `running ${f(at("boot:script"))}, physics ${f(at("boot:physics"))}, SDK ${f(at("boot:sdk"))}, world ${f(at("boot:world"))}, ` +
+    `first picture ${f(at("boot:frame"))}`
+  );
+}
+
 export class PerfOverlay {
   private el = document.createElement("div");
   private text = document.createElement("div");
@@ -252,6 +266,7 @@ export class PerfOverlay {
       `Draw calls ${this.calls}, triangles ${this.tris}, shader programs ${info.programs?.length ?? 0}, ` +
         `geometries ${info.memory.geometries}, textures ${info.memory.textures}`,
       mem ? `JS heap ${(mem.usedJSHeapSize / 1048576).toFixed(0)} MB of ${(mem.jsHeapSizeLimit / 1048576).toFixed(0)} MB` : "JS heap: not available",
+      loadingText(),
       this.inMatch ? `(match still running) ${this.matchText()}` : this.lastMatch || "Match: none finished yet",
     ].join("\n");
   }

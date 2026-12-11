@@ -63,6 +63,9 @@ import { PERF, PerfOverlay } from "./ui/perfOverlay";
 const MODE = modeFromUrl();
 const BLUR = MODE === "blur";
 
+// Loading stages, measured from the moment the page was opened (performance.now()). The ?perf report lists them.
+performance.mark("boot:script"); // the game file is downloaded and starts running
+
 // What the page is doing: loading, main menu, a match, paused (src/game/appState.ts)
 let appState: AppState = "loading";
 void initPlatform(); // CrazyGames SDK or none (src/platform/platform.ts), loads alongside Rapier
@@ -70,7 +73,10 @@ sdkLoadingStart(); // the platform SDK's loadingStart() (sent once the SDK is re
 
 // Rapier is WebAssembly: it must finish loading before we use it. The SDK gets up to 3 s more, so it is
 // ready while we load (CrazyGames measures the loading); if it is slower, the game starts without it.
-await Promise.all([RAPIER.init(), portal.whenReady(3000)]);
+await Promise.all([
+  RAPIER.init().then(() => performance.mark("boot:physics")),
+  portal.whenReady(3000).then(() => performance.mark("boot:sdk")),
+]);
 initTestFullscreen(); // phone tests on the GitHub copy only; never on CrazyGames (src/ui/testFullscreen.ts)
 
 // Renderer: creates the <canvas> and draws to it.
@@ -966,6 +972,7 @@ function warmUp() {
 const warmTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
 onQualityChange(applyQuality);
 applyQuality();
+performance.mark("boot:world"); // scene, cars, platform built; hidden effects' shaders compiled (warmUp)
 const perf = PERF ? new PerfOverlay(renderer) : null; // ?perf: the readout and match report (every build)
 
 // Game loop with a fixed physics timestep (like FixedUpdate + Update)
@@ -1528,6 +1535,7 @@ function animate() {
   if (!firstFrameDrawn) {
     // The world is on screen (shaders compiled): loading is over
     firstFrameDrawn = true;
+    performance.mark("boot:frame"); // the first picture is on screen
     hideLoadingLine();
     sdkLoadingStop(); // P3: the platform SDK's loadingStop()
   }
