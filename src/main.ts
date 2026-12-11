@@ -1053,7 +1053,7 @@ function uploadTextures(objects: THREE.Object3D[]) {
 }
 const warmTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
 onQualityChange(() => {
-  if (PERF) perfNote(`level → ${qualityLabel()}`);
+  if (PERF) perfNote(`level -> ${qualityLabel()}`);
   applyQuality();
 });
 applyQuality(true);
@@ -1613,7 +1613,7 @@ function animate() {
   setSafeToSwitch(appState !== "playing" || matchOver || (!BLUR && rounds.state === "roam"));
   qualityFrame(rawDt);
   if (getRenderRatio(window.devicePixelRatio || 1) !== appliedRatio) {
-    if (PERF) perfNote(`res scale ${appliedScale.toFixed(2)}→${autoInfo().scale.toFixed(2)} (ratio ${appliedRatio.toFixed(2)}→${getRenderRatio(window.devicePixelRatio || 1).toFixed(2)})`);
+    if (PERF) perfNote(`res scale ${appliedScale.toFixed(2)}->${autoInfo().scale.toFixed(2)} (ratio ${appliedRatio.toFixed(2)}->${getRenderRatio(window.devicePixelRatio || 1).toFixed(2)})`);
     applyRenderSize();
   }
   if (perf) {
@@ -1678,4 +1678,4 @@ if (import.meta.env.DEV) {
     rounds: () => rounds,
   };
 }
-animate();
+animate();
