@@ -84,6 +84,7 @@ export class BotBrain {
   private lastArchetype: BotArchetype = "average";
   private runTime = 0; // s since the current round started
   private retargetAt = Infinity;
+  private out: DriveInput = { throttle: 0, steer: 0, handbrake: false, jumpPressed: false };
   private personal = (Math.random() - 0.5) * 0.3; // -0.15 .. +0.15 added to skill (0..1)
   private lastRound = -1;
   private wait = 0; // s of reaction time left
@@ -254,6 +255,10 @@ export class BotBrain {
     let throttle = 0;
     if (car.forwardSpeed < desired - 0.5) throttle = 1;
     else if (car.forwardSpeed > desired + 1.5) throttle = -1;
-    return { throttle, steer, handbrake: false, jumpPressed: false };
+    // One reused object per bot (read right away by the car controller), so no garbage every physics tick
+    const o = this.out;
+    o.throttle = throttle;
+    o.steer = steer;
+    return o;
   }
 }

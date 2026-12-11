@@ -5,7 +5,7 @@ import { TouchInput } from "./game/touchInput";
 import { Racer } from "./game/racer";
 import { resolveBumps } from "./game/bump";
 import { TumbleFloor } from "./game/tumbleFloor";
-import { BotBrain } from "./game/bot";
+import { BotBrain, type BotCar, type BotWorld } from "./game/bot";
 import { ChaseCamera } from "./render/chaseCamera";
 import { TileGrid } from "./game/tileGrid";
 import { createTilePlatform } from "./render/tilePlatform";
@@ -316,6 +316,17 @@ let player!: Racer;
 let followed!: Racer; // the car the camera watches: you, or a survivor once you are out
 let matchOver = false; // a winner is decided: rounds stop
 const botCars: { x: number; z: number }[] = []; // positions of the cars on the platform, rebuilt every tick for the bots
+const botCarPool: { x: number; z: number }[] = []; // reused position objects for botCars
+// The bots' view and each bot's own car: refreshed in place every physics tick (grid set each tick: it can be rebuilt)
+const botView: BotWorld = { grid: null as unknown as BotWorld["grid"], state: "roam", round: 0, targetColor: 0, skill: 1, mix: 1, cars: botCars, free: false, cruiseSpeed: 0 };
+const botSelfObj: BotCar = { x: 0, z: 0, yaw: 0, forwardSpeed: 0 };
+function botSelf(r: Racer): BotCar {
+  botSelfObj.x = r.x;
+  botSelfObj.z = r.z;
+  botSelfObj.yaw = r.yaw;
+  botSelfObj.forwardSpeed = r.controller.forwardSpeed;
+  return botSelfObj;
+}
 let overlayUp = false; // the end screen is showing (Play Again / Enter restarts)
 let lastAlive = -1;
 let quietDrops = false; // the start-of-match drops make no sound (the start jingle covers them)
@@ -1159,26 +1170,32 @@ function animate() {
         if (fighting) for (const f of combat.fighters) if (f.racer.brain) combat.botThink(f, FIXED_DT, settings.botSkill);
       }
     } else touch.combat = false;
+    // The bots' view of the match: the same objects every tick, refreshed in place (no garbage each tick)
+    let nCars = 0;
+    for (const r of racers) {
+      if (r.fallen) continue;
+      const c = botCarPool[nCars] ?? (botCarPool[nCars] = { x: 0, z: 0 });
+      c.x = r.x;
+      c.z = r.z;
+      nCars++;
+    }
     botCars.length = 0;
-    for (const r of racers) if (!r.fallen) botCars.push({ x: r.x, z: r.z });
-    const botView = {
-      grid: tileGrid,
-      state: rounds.state,
-      round: rounds.round,
-      targetColor: rounds.targetColor,
-      skill: settings.botSkill,
-      mix: settings.botMix,
-      cars: botCars,
-      free: BLUR,
-      cruiseSpeed: cardsOnly ? settings.c7DriverSpeed : settings.blurBotSpeed, // cyberpunk 7 test drivers go slowly
-    };
+    for (let i = 0; i < nCars; i++) botCars.push(botCarPool[i]);
+    botView.grid = tileGrid;
+    botView.free = BLUR;
+    botView.state = rounds.state;
+    botView.round = rounds.round;
+    botView.targetColor = rounds.targetColor;
+    botView.skill = settings.botSkill;
+    botView.mix = settings.botMix;
+    botView.cruiseSpeed = cardsOnly ? settings.c7DriverSpeed : settings.blurBotSpeed; // cyberpunk 7 test drivers go slowly
     for (const r of racers) {
       if (r.fallen) continue;
       if (r.tumbling) continue; // a tumbling car is a free rigid body: no steering, no grip, just physics
       let drive = dummies.has(r)
         ? PARKED
         : r.brain
-          ? r.brain.drive({ x: r.x, z: r.z, yaw: r.yaw, forwardSpeed: r.controller.forwardSpeed }, botView, FIXED_DT)
+          ? r.brain.drive(botSelf(r), botView, FIXED_DT)
           : lastDrive;
       if (fighting) drive = combat.driveOverride(combat.fighterOf(r), drive); // stunned cars lose control
       r.controller.update(drive, FIXED_DT);

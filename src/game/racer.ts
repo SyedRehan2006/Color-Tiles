@@ -8,6 +8,7 @@ import type { ThemeId } from "../render/theme";
 import { settings } from "./settings";
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
+const SIGNS = [-1, 1] as const; // wheel sides (shared, so the lean check makes no new arrays each frame)
 
 // Mirror across the tile top (y = 0), for the reflection in the cyberpunk 5 glass
 const MIRROR = new THREE.Matrix4().makeScale(1, -1, 1);
@@ -438,8 +439,8 @@ export class Racer {
       let back = 0;
       let left = 0;
       let right = 0;
-      for (const a of [-1, 1]) {
-        for (const b of [-1, 1]) {
+      for (const a of SIGNS) {
+        for (const b of SIGNS) {
           // a = +1 front, -1 back (forward is -Z at yaw 0, so front is along f); b = +1 right, -1 left
           const wx = this.x + fx * this.halfLength * WHEEL_Z * a + rx * this.halfWidth * WHEEL_X * b;
           const wz = this.z + fz * this.halfLength * WHEEL_Z * a + rz * this.halfWidth * WHEEL_X * b;

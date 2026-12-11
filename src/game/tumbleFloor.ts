@@ -14,6 +14,7 @@ const THICKNESS = 1; // m, same as the tile meshes (src/render/tilePlatform.ts):
 
 export class TumbleFloor {
   private colliders = new Map<number, RAPIER.Collider>();
+  private wanted = new Set<number>(); // reused every tick
   private world: RAPIER.World;
   private grid: TileGrid;
 
@@ -27,7 +28,10 @@ export class TumbleFloor {
   sync(racers: Racer[]) {
     const g = this.grid;
     if (g.bowl) return this.syncBowl(racers);
-    const wanted = new Set<number>();
+    // Nothing tumbling and nothing to clean up (almost every tick): no work at all
+    if (this.colliders.size === 0 && !racers.some((r) => r.tumbling && !r.fallen)) return;
+    const wanted = this.wanted;
+    wanted.clear();
     for (const r of racers) {
       if (!r.tumbling || r.fallen) continue;
       const col = Math.floor((r.x - g.origin) / g.tileSize);

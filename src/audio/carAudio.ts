@@ -3,12 +3,17 @@ import type { Racer } from "../game/racer";
 
 // Engine hum for the car you watch, a quieter hum for the nearest other cars (louder when close, panned
 // left or right by where they are), and tire squeal while drifting or braking hard.
-// The sounds are always running and only their pitch and volume change each frame, so there are no clicks.
+// The sounds are always running and only their pitch and volume change (up to 60 times a second), so there are no clicks.
+// Only your car and the OTHER_VOICES nearest other cars have an engine voice: farther cars make no engine sound at all.
 
 const MAX_SPEED = 40; // m/s, the car's top speed (CAR_PARAMS.maxForward)
 const OTHER_VOICES = 4; // other cars that can be heard at once (the nearest ones)
 const NEAR = 10; // m: other cars are at full volume closer than this, then fade with distance
 const PAN_RANGE = 22; // m of sideways offset that pans fully to one side
+// Sound settings change at most this often. The voices glide between values (setTargetAtTime), so 60 a second
+// sounds the same as 120 or 144, with fewer changes queued on the audio thread.
+const UPDATE_DT = 1 / 60;
+const byDistance = (a: { d2: number }, b: { d2: number }) => a.d2 - b.d2;
 
 // One engine: two detuned saws and a square an octave down, through a low-pass that opens with the revs
 class EngineVoice {
@@ -104,7 +109,9 @@ export class CarAudio {
   private lx = 0;
   private lz = 0;
   private lyaw = 0;
-  private near: { r: Racer; d2: number }[] = [];
+  private near: { r: Racer; d2: number }[] = []; // the cars by distance (entries reused from nearPool)
+  private nearPool: { r: Racer | null; d2: number }[] = [];
+  private sinceUpdate = 0; // s since the sound settings last changed
 
   constructor() {
     audio.whenReady(() => {
@@ -136,6 +143,10 @@ export class CarAudio {
   update(dt: number, racers: Racer[], followed: Racer, throttle: number, pitch: number) {
     const ctx = this.ctx;
     if (!ctx || !this.mine || !audio.running) return;
+    this.sinceUpdate += dt;
+    if (this.sinceUpdate < UPDATE_DT - 0.001) return; // high frame rates: skip, the voices are still gliding
+    dt = this.sinceUpdate;
+    this.sinceUpdate = 0;
 
     // The listener sits on the car you watch; if it is gone (fell, orbit view) it sits over the platform
     const gone = followed.fallen || followed.y < -0.5;
@@ -157,9 +168,12 @@ export class CarAudio {
       if (r === followed || r.fallen || r.eliminated || r.tumbling) continue;
       const dx = r.x - this.lx;
       const dz = r.z - this.lz;
-      this.near.push({ r, d2: dx * dx + dz * dz });
+      const e = this.nearPool[this.near.length] ?? (this.nearPool[this.near.length] = { r: null, d2: 0 });
+      e.r = r;
+      e.d2 = dx * dx + dz * dz;
+      this.near.push(e as { r: Racer; d2: number });
     }
-    this.near.sort((a, b) => a.d2 - b.d2);
+    this.near.sort(byDistance);
     for (let i = 0; i < this.others.length; i++) {
       const voice = this.others[i];
       const n = this.near[i];
