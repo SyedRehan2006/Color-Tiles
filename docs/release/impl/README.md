@@ -9,7 +9,8 @@ Build specs for the agents. Each package has its own file with its scope, the fi
 | 2 | P3 Platform layer (CrazyGames SDK) + compliance | `P3_platform-layer.md` | Done, awaiting playtest |
 | 2 | P4 Performance tools + Graphics levels | `P4_performance.md` | Done, awaiting playtest |
 | 2 | P7 Mobile controls (layout A) + screen sizes + fair camera | `P7_mobile-controls.md` | Done, awaiting playtest |
-| 3 | P5 UI theme layer + all screens (incl. results) | to write | |
+| 3 | P5a UI theme layer + menu screens (loading, menu, settings, pause, how to play, popups) | `P5a_ui-theme-menus.md` | In progress |
+| 3 | P5b HUD, lives-left, eliminated, results screen, personal bests | to write | |
 | 3 | P6 Drivable menu + transition + 3D podium | to write | |
 
 **Rule:** after each wave the user playtests and gives feedback, fixes are made, and only then does the next wave start.

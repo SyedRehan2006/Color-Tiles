@@ -111,7 +111,12 @@ The game loads straight into the main menu, and the menu sits over a **live 3D w
 3. **Play → match:** a **seamless transition** (no loading cut). To be designed.
 
 **Mobile menu: decided 2026-12-08: option A, kept simple.** Phones get normal menu buttons over the live 3D world: the car idles and bots cruise around in the background. The player can't control anything, but the menu is not a static image. Options B (tap/swipe touches) and C (a "Free drive" button) were not chosen.
-- **Tablets:** treated as mobile for now (touch controls, simple menu). Not yet confirmed by the user; revisit after a tablet playtest.
+- **Tablets: decided 2026-12-12: same as phones** (touch controls, simple menu, landscape), plus two things Wave 3 must do anyway: every screen also fits near-square screens (4:3 iPads), and touch buttons keep a real-size minimum (CSS px, not a share of the screen). A drivable menu with touch driving for tablets may come later if the dashboard shows enough tablet players. Open risk: iPad Safari presents itself like a Mac; check once on a real iPad / the CrazyGames preview tool that the SDK reports "tablet", not "desktop".
+
+**Wave 3 answers (2026-12-12):**
+- Graphics setting: **unchanged** (no new labels or options; Auto vs manual stays as it is).
+- Phones: **landscape only** (CrazyGames shows its own rotate prompt in portrait; the game must not break there).
+- Styles: **build both** (A Neon, B Juicy) in the real game with a dev toggle; the user picks by playing. No Figma first.
 
 **Seamless transition idea (draft):** the arena's tile platform already stands in the menu world. On Play, the menu UI slides out, the camera swoops up, and the car drops onto the platform (like the respawn drop). There is no fade or load.
 
