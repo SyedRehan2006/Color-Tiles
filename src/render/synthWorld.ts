@@ -9,6 +9,7 @@ import { LINE_GLSL, lineScaleUniform } from "./lineScale";
 const SKY_RADIUS = 900;
 const STAR_COUNT = 1400;
 const DUST_COUNT = 160;
+const DUST_SIZE = 2; // pixels at ratio 1
 
 const skyVertex = /* glsl */ `
 varying vec3 vDir;
@@ -412,7 +413,7 @@ export class SynthWorld {
     dgeo.setAttribute("position", new THREE.BufferAttribute(dpos, 3));
     this.dust = new THREE.Points(
       dgeo,
-      new THREE.PointsMaterial({ color: 0xff9be8, size: 2, sizeAttenuation: false, transparent: true, opacity: 0.55, fog: false, depthWrite: false }),
+      new THREE.PointsMaterial({ color: 0xff9be8, size: DUST_SIZE, sizeAttenuation: false, transparent: true, opacity: 0.55, fog: false, depthWrite: false }),
     );
     this.dust.frustumCulled = false;
     this.group.add(this.dust);
@@ -427,9 +428,12 @@ export class SynthWorld {
     this.group.visible = on;
   }
 
-  // The renderer's pixel ratio changed (graphics level or dynamic resolution): star sizes are in pixels
-  setPixelRatio(ratio: number) {
+  // The render pixel ratio changed (graphics level or dynamic resolution): star sizes are in pixels.
+  // rendererRatio: the ratio the renderer itself is set to (W2I: the level's top ratio, while the picture is drawn at
+  // `ratio`); three.js sizes the dust's PointsMaterial by it, so its size is scaled back to `ratio`.
+  setPixelRatio(ratio: number, rendererRatio = ratio) {
     this.starMat.uniforms.uScale.value = ratio;
+    (this.dust.material as THREE.PointsMaterial).size = (DUST_SIZE * ratio) / rendererRatio;
   }
 
   // Copy the current scenery values into the shaders and rebuild the mountains if their shape changed

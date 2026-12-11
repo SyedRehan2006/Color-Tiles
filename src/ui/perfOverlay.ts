@@ -23,6 +23,17 @@ const STYLE = `
 
 const RING = 600; // frame times kept for the live numbers (about 10 s at 60 fps)
 const BUCKET = 10; // s per bucket in the match report
+const HITCH_LIST = 60; // slow frames listed in order
+const WORST_LIST = 10; // the slowest frames of the match, kept even after the first HITCH_LIST
+const NOTES_MAX = 8; // different events kept per frame
+
+// Events in the hitch log (W2I): code anywhere notes what it did this frame ("res 0.70→0.60", "tiles vanish"), and a
+// slow frame lists the events of that frame and the one before, so a spike can be tied to its cause.
+// Call sites build their text only behind `if (PERF)`, so with ?perf off this costs one null check.
+let active: PerfOverlay | null = null;
+export function perfNote(text: string) {
+  active?.note(text);
+}
 
 // Loading: when each stage finished, in ms since the page was opened (marks set in main.ts)
 function loadingText() {
@@ -73,8 +84,23 @@ export class PerfOverlay {
   private prevSteps = 0;
   private prevHeap = 0;
   private cadence = [0, 0, 0, 0, 0]; // frames under 12, 12-20, 20-29, 29-40, over 40 ms
+  // The slowest frames of the match, slowest first (the hitch list above only keeps the first HITCH_LIST)
+  private worst: { ms: number; line: string }[] = [];
+  // Events noted this frame and the frame before (text + how many times), swapped at the end of each frame
+  private notesNow: string[] = [];
+  private countNow: number[] = [];
+  private notesPrev: string[] = [];
+  private countPrev: number[] = [];
+  // Renderer counts at the last frame: a rise means a shader was compiled / a texture or geometry uploaded this frame
+  private lastPrograms = -1;
+  private lastTextures = -1;
+  private lastGeometries = -1;
+  private renderSize: () => [number, number, number];
 
-  constructor(renderer: THREE.WebGLRenderer) {
+  // renderSize: the picture's size in pixels and its pixel ratio (W2I: the canvas itself is made for the level's top ratio)
+  constructor(renderer: THREE.WebGLRenderer, renderSize: () => [number, number, number]) {
+    this.renderSize = renderSize;
+    active = this;
     this.renderer = renderer;
     const style = document.createElement("style");
     style.textContent = STYLE;
@@ -108,12 +134,49 @@ export class PerfOverlay {
     this.label = fn;
   }
 
+  // Something happened in this frame (see perfNote). The same text twice in one frame is counted, not repeated.
+  note(text: string) {
+    const i = this.notesNow.indexOf(text);
+    if (i >= 0) this.countNow[i]++;
+    else if (this.notesNow.length < NOTES_MAX) {
+      this.notesNow.push(text);
+      this.countNow.push(1);
+    }
+  }
+
+  // Dev only (measurement scripts): the events of the frame that was just drawn
+  lastNotes(): string[] {
+    return this.notesPrev.map((t, i) => (this.countPrev[i] > 1 ? `${t} x${this.countPrev[i]}` : t));
+  }
+
+  private static notesText(notes: string[], counts: number[]) {
+    let s = "";
+    for (let i = 0; i < notes.length; i++) s += (i ? ", " : "") + notes[i] + (counts[i] > 1 ? ` x${counts[i]}` : "");
+    return s || "-";
+  }
+
+  // A rise in the renderer's counts: something was drawn for the first time (a new shader, a texture uploaded)
+  private noteRendererGrowth() {
+    const info = this.renderer.info;
+    const programs = info.programs?.length ?? 0;
+    const { textures, geometries } = info.memory;
+    if (this.lastPrograms >= 0) {
+      if (programs > this.lastPrograms) this.note(`${programs - this.lastPrograms} new shader(s)`);
+      if (textures > this.lastTextures) this.note(`${textures - this.lastTextures} new texture(s)`);
+      if (geometries > this.lastGeometries) this.note(`${geometries - this.lastGeometries} new geometry(s)`);
+    }
+    this.lastPrograms = programs;
+    this.lastTextures = textures;
+    this.lastGeometries = geometries;
+  }
+
   // Once per drawn frame, with its real duration in seconds. `playing`: a match is running (not paused, not over).
   // `work`: ms this frame spent in our code (update + render calls), `steps`: physics steps it ran.
   frame(dt: number, playing: boolean, work = 0, steps = 0) {
     const mem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
     const heap = mem ? mem.usedJSHeapSize / 1048576 : 0;
     const ms = dt * 1000;
+    this.noteRendererGrowth();
     if (playing && this.inMatch && dt < 1) {
       const c = this.cadence;
       c[ms < 12 ? 0 : ms < 20 ? 1 : ms < 29 ? 2 : ms < 40 ? 3 : 4]++;
@@ -121,17 +184,36 @@ export class PerfOverlay {
       const cap = getFrameCap();
       if (ms > (cap === 30 ? 50 : 25)) {
         this.hitchCount++;
-        if (this.hitches.length < 60) {
+        const listed = this.hitches.length < HITCH_LIST;
+        const worst = this.worst;
+        const isWorst = worst.length < WORST_LIST || ms > worst[worst.length - 1].ms;
+        if (listed || isWorst) {
           const t = this.matchTime;
           const gc = this.prevHeap - heap > 0.5 ? `, heap fell ${(this.prevHeap - heap).toFixed(1)} MB (memory clean-up)` : "";
-          this.hitches.push(
+          const line =
             `  ${Math.floor(t / 60)}:${Math.floor(t % 60).toString().padStart(2, "0")}  ${ms.toFixed(0)} ms` +
-              `  | our code: frame before ${this.prevWork.toFixed(1)} ms (${this.prevSteps} steps), this ${work.toFixed(1)} ms (${steps} steps)${gc}` +
-              `  | ${this.label()}`,
-          );
+            `  | our code: frame before ${this.prevWork.toFixed(1)} ms (${this.prevSteps} steps), this ${work.toFixed(1)} ms (${steps} steps)${gc}` +
+            `  | ${this.label()}` +
+            `  | events: before ${PerfOverlay.notesText(this.notesPrev, this.countPrev)}; this ${PerfOverlay.notesText(this.notesNow, this.countNow)}`;
+          if (listed) this.hitches.push(line);
+          if (isWorst) {
+            let i = worst.length;
+            while (i > 0 && worst[i - 1].ms < ms) i--;
+            worst.splice(i, 0, { ms, line });
+            if (worst.length > WORST_LIST) worst.pop();
+          }
         }
       }
     }
+    // This frame's events become the "frame before" ones; the old list is emptied and reused (no garbage)
+    const n = this.notesPrev;
+    const c = this.countPrev;
+    this.notesPrev = this.notesNow;
+    this.countPrev = this.countNow;
+    n.length = 0;
+    c.length = 0;
+    this.notesNow = n;
+    this.countNow = c;
     this.prevWork = work;
     this.prevSteps = steps;
     if (heap) this.prevHeap = heap;
@@ -170,6 +252,7 @@ export class PerfOverlay {
     this.bucketFrames = 0;
     this.buckets = [];
     this.hitches = [];
+    this.worst = [];
     this.hitchCount = 0;
     this.cadence = [0, 0, 0, 0, 0];
   }
@@ -207,8 +290,7 @@ export class PerfOverlay {
   private liveText() {
     const st = this.stats();
     const info = this.renderer.info;
-    const r = this.renderer.getPixelRatio();
-    const c = this.renderer.domElement;
+    const [rw, rh, r] = this.renderSize();
     const mem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
     const cap = getFrameCap();
     return (
@@ -217,7 +299,7 @@ export class PerfOverlay {
       `draws ${this.calls}  tris ${(this.tris / 1000).toFixed(0)}k  progs ${info.programs?.length ?? 0}\n` +
       (mem ? `heap ${(mem.usedJSHeapSize / 1048576).toFixed(0)} MB\n` : "") +
       `${qualityLabel()}  cap ${cap === 0 ? "none" : cap}\n` +
-      `render ${c.width}x${c.height} @${r.toFixed(2)}  dpr ${window.devicePixelRatio}\n` +
+      `render ${rw}x${rh} @${r.toFixed(2)}  dpr ${window.devicePixelRatio}\n` +
       `screen ${window.innerWidth}x${window.innerHeight} (${(window.innerWidth / Math.max(1, window.innerHeight)).toFixed(2)})  ${getDeviceType()}\n` +
       `${this.gpu.slice(0, 48)}`
     );
@@ -234,7 +316,9 @@ export class PerfOverlay {
       `fps per ${BUCKET} s: ${this.buckets.map((b) => b.toFixed(0)).join(" ") || "-"}\n` +
       `Frame times: under 12 ms ${this.cadence[0]}, 12-20 ${this.cadence[1]}, 20-29 ${this.cadence[2]}, 29-40 ${this.cadence[3]}, over 40 ${this.cadence[4]}\n` +
       `Slow frames: ${this.hitchCount}${this.hitchCount > this.hitches.length ? ` (first ${this.hitches.length} listed)` : ""}` +
-      (this.hitches.length ? `\n${this.hitches.join("\n")}` : "")
+      (this.hitches.length ? `\n${this.hitches.join("\n")}` : "") +
+      // Some weren't listed: the slowest ones of the whole match, so a big one late in the match isn't lost
+      (this.hitchCount > this.hitches.length ? `\nSlowest ${this.worst.length} frames of the match:\n${this.worst.map((w) => w.line).join("\n")}` : "")
     );
   }
 
@@ -242,7 +326,7 @@ export class PerfOverlay {
     const st = this.stats();
     const info = this.renderer.info;
     const a = autoInfo();
-    const c = this.renderer.domElement;
+    const [rw, rh, r] = this.renderSize();
     const mem = (performance as Performance & { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
     const nav = navigator as Navigator & { deviceMemory?: number };
     const cap = getFrameCap();
@@ -257,7 +341,7 @@ export class PerfOverlay {
         (brave ? " (unreliable: Brave hides the real cores and memory)" : ""),
       `Browser: ${navigator.userAgent}`,
       `Screen: ${window.innerWidth}x${window.innerHeight} css px, aspect ${(window.innerWidth / Math.max(1, window.innerHeight)).toFixed(2)}, dpr ${window.devicePixelRatio}`,
-      `Render: ${c.width}x${c.height}, pixel ratio ${this.renderer.getPixelRatio().toFixed(2)}`,
+      `Render: ${rw}x${rh}, pixel ratio ${r.toFixed(2)}`,
       auto
         ? `Quality: ${qualityLabel()} (Auto started at ${a.pick}: ${a.reason}; resolution scale ${a.scale.toFixed(2)}${a.blocked.length ? `; gave up on ${a.blocked.join(", ")}` : ""})`
         : `Quality: ${qualityLabel()} (chosen by the player; Auto would start at ${a.pick}: ${a.reason})`,

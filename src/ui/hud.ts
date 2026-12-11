@@ -1,5 +1,11 @@
 // On-screen display (plain HTML on top of the canvas). Unity comparison: a screen-space overlay Canvas.
 
+// The pop-in animations' keyframes, each used under two names (restartAnimation)
+const NOTICE_KEYS = "0% { opacity: 0; } 8% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; }";
+const POP_KEYS =
+  "0% { opacity: 0; transform: translate(-50%, -50%) scale(0.6); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); } " +
+  "70% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }";
+
 const STYLE = `
 .hud { position: fixed; inset: 0; pointer-events: none; font-family: system-ui, "Segoe UI", sans-serif; user-select: none; }
 .hud-top { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px;
@@ -32,13 +38,26 @@ const STYLE = `
 .hud-notice { position: absolute; top: 92px; left: 50%; transform: translateX(-50%); padding: 6px 16px; border-radius: 12px; white-space: nowrap;
   background: rgba(20, 24, 40, 0.7); color: #fff; font-size: 18px; font-weight: 800; letter-spacing: 2px; opacity: 0; }
 .hud-notice.go { animation: hud-notice 3s ease-out; }
-@keyframes hud-notice { 0% { opacity: 0; } 8% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
+.hud-notice.go2 { animation: hud-notice2 3s ease-out; }
+@keyframes hud-notice { ${NOTICE_KEYS} }
+@keyframes hud-notice2 { ${NOTICE_KEYS} }
 .hud-flash { position: absolute; top: 30%; left: 50%; transform: translate(-50%, -50%); font-size: 84px; font-weight: 900; letter-spacing: 4px;
   color: #fff; opacity: 0; text-shadow: 0 4px 0 rgba(0,0,0,0.35), 0 0 24px rgba(0,0,0,0.4); -webkit-text-stroke: 3px rgba(0,0,0,0.35); }
 .hud-flash.go { animation: hud-pop 1.1s ease-out; }
-@keyframes hud-pop { 0% { opacity: 0; transform: translate(-50%, -50%) scale(0.6); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); }
-  70% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(1); } }
+.hud-flash.go2 { animation: hud-pop2 1.1s ease-out; }
+@keyframes hud-pop { ${POP_KEYS} }
+@keyframes hud-pop2 { ${POP_KEYS} }
 `;
+
+// Restart an element's pop-in animation (W2I). Before, the class was taken off and put back with a read of offsetWidth
+// in between, which makes the browser lay out the whole page right then, in the middle of the frame: 5-12 ms of our
+// code at a round start on a slowed-down CPU. Now it switches between two classes whose animations are copies of each
+// other with different names: a new animation name starts the animation over, with no layout until the browser draws.
+function restartAnimation(el: HTMLElement) {
+  const second = el.classList.contains("go");
+  el.classList.toggle("go", !second);
+  el.classList.toggle("go2", second);
+}
 
 function hex(color: number) {
   return "#" + color.toString(16).padStart(6, "0");
@@ -152,17 +171,13 @@ export class Hud {
   flashMessage(text: string, colorHex: number) {
     this.flash.textContent = text;
     this.flash.style.color = hex(colorHex);
-    this.flash.classList.remove("go");
-    void this.flash.offsetWidth; // restart the animation
-    this.flash.classList.add("go");
+    restartAnimation(this.flash);
   }
 
   // A small banner under the top bar for a rule change ("Fewer safe tiles", "Sudden death"). Fades by itself.
   notify(text: string) {
     this.notice.textContent = text;
-    this.notice.classList.remove("go");
-    void this.notice.offsetWidth; // restart the animation
-    this.notice.classList.add("go");
+    restartAnimation(this.notice);
   }
 
   showGameOver(text: string, onPlayAgain: () => void, title = "GAME OVER") {
@@ -188,9 +203,7 @@ export class Hud {
 
     this.flash.textContent = name.toUpperCase();
     this.flash.style.color = c;
-    this.flash.classList.remove("go");
-    void this.flash.offsetWidth; // restart the animation
-    this.flash.classList.add("go");
+    restartAnimation(this.flash);
   }
 
   // Show or hide the countdown number (the settings panel has a switch for it)

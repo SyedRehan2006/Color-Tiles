@@ -55,6 +55,7 @@ function fadeTexture() {
 // spark bursts. It owns no game state: each frame it mirrors what combat.ts says. Bright unlit colors so the
 // bloom picks them up. Meshes are pooled (created once, shown/hidden), so nothing is allocated per shot.
 const PARTICLES = 900;
+const SPARK_SIZE = 0.35;
 
 function glow(color: number, opacity = 1, additive = true) {
   return new THREE.MeshBasicMaterial({
@@ -122,6 +123,7 @@ export class CombatFx {
   private pMax = new Float32Array(PARTICLES);
   private pNext = 0;
   private pGeo = new THREE.BufferGeometry();
+  private pMat = new THREE.PointsMaterial({ size: SPARK_SIZE, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
   private tmpColor = new THREE.Color();
 
   constructor(scene: THREE.Scene) {
@@ -148,12 +150,15 @@ export class CombatFx {
     this.pGeo.setAttribute("position", new THREE.BufferAttribute(this.pPos, 3));
     this.pGeo.setAttribute("color", new THREE.BufferAttribute(this.pCol, 3));
     for (let i = 0; i < PARTICLES; i++) this.pPos[i * 3 + 1] = -9999;
-    const points = new THREE.Points(
-      this.pGeo,
-      new THREE.PointsMaterial({ size: 0.35, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
-    );
+    const points = new THREE.Points(this.pGeo, this.pMat);
     points.frustumCulled = false;
     this.group.add(points);
+  }
+
+  // three.js sizes points by the renderer's pixel ratio, which is the level's top ratio while the picture is drawn at
+  // `ratio` (W2I, main.ts applyRenderSize): scale the sparks back to `ratio`
+  setPixelRatio(ratio: number, rendererRatio: number) {
+    this.pMat.size = (SPARK_SIZE * ratio) / rendererRatio;
   }
 
   setVisible(on: boolean) {

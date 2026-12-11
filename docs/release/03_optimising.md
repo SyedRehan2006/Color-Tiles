@@ -441,6 +441,150 @@ What this shows:
   repeatable even before W2H; and fixes 3-4 move one async step in the start-up, which shifts which random numbers
   the bots get, not the physics.)
 
+## Built in W2I (2026-12-12): big frame spikes in our code
+
+Spec: `docs/release/impl/W2I_frame-spikes.md`. No change to gameplay, physics, looks or Auto's decisions.
+
+1. **Events in the `?perf` hitch log** (`perfOverlay.ts`). Any code can call `perfNote("text")`. It does nothing
+   without `?perf` (the notes in `main.ts` that build a string are also behind `if (PERF)`). Each slow frame in the
+   log now ends with `| events: before ...; this ...`: what happened in the frame before and in the slow frame itself.
+   The same note twice in one frame shows as `x2`. Notes added:
+   - resolution step: `res scale 0.70->0.60 (ratio ...)`
+   - `level -> Medium`
+   - `tiles vanish (n)`, `ring falls (n tiles)`, `tiles return (n)`
+   - `respawn`, `life lost`, `car tumbles off`, `car out`
+   - `end screen`, `window resize`
+   - round state changes: `round 3 running` / `result` / `roam`
+   - first-time things, detected generally: three.js's own counters are checked each frame, giving
+     `1 new shader(s)`, `4 new texture(s)` or `1 new geometry(s)`. This covers every first-time effect without a list
+     to keep up to date.
+
+   The log also keeps the **10 slowest frames of the match**, printed as "Slowest 10 frames of the match" when there
+   were more slow frames than the 60 listed. The live overlay and the report show the picture's real size and ratio.
+2. **Resolution steps no longer resize anything** (`postFx.ts`, `main.ts` `applyRenderSize`, `quality.ts`
+   `getTopRatio`). Measured first (below): in a resolution step, our code's time was mostly the **canvas resize**
+   (`renderer.setPixelRatio` -> `setSize`, ~20 ms at CPU 4x). Setting the canvas's width/height makes the browser
+   wait for the GPU process. The post chain's own resize (both passes twice) was only ~0.4 ms of JS; its GPU-side
+   reallocation was not visible from JS. So "resize once instead of twice" would not have removed the spike. The
+   preferred fix was built instead, which works like Unity's dynamic resolution (`ScalableBufferManager`):
+   - The canvas and every post image (2 scene images, the bloom's bright image and 5x2 blur images) are made once
+     for the **level's top ratio**. They are only made again when the window size, the level, or the bloom size
+     changes.
+   - At a lower ratio, every pass draws into the bottom-left part of its image, with the same size and rounding the
+     image had before (viewport + scissor, so clears also stay inside). Every shader reads only that part. A small
+     shared GLSL function maps "uv in the part" to "uv in the image" and clamps to the part's edge pixel centers,
+     which gives exactly the old clamp-to-edge. This covers FXAA, chromatic aberration, the speed smear, the bloom's
+     bright pass, the separable blurs, the composite and the blend. The texel sizes stay those of the part.
+   - The final pass draws the picture into the canvas's top-left part. It also draws one extra column and row that
+     repeat the edge pixels, so the browser's smooth scaling past the edge reads the same as before. The canvas is
+     scaled by CSS so that exactly that part fills the window. A window-sized box (`overflow: hidden`) cuts off the
+     rest.
+   - Car outlines / `setLineScale` get the picture's size and ratio as before. Stars use the picture ratio as
+     before. three.js sizes `PointsMaterial` points (the dust, the Blur-mode sparks) by the renderer's ratio, which
+     is now the top ratio, so their size is scaled back (`synthWorld.setPixelRatio`, `CombatFx.setPixelRatio`).
+   - The composer's pixel ratio is set directly once before one `setSize`, instead of
+     `composer.setPixelRatio` + `setSize` (two resizes), on the remaining resizes (window or level changes).
+3. **Round start: no forced layout in the HUD** (`hud.ts`). `showRound`, `notify` and `flashMessage` restarted their
+   pop-in animations with `void el.offsetWidth`. That forces the browser to lay out the whole page in the middle of
+   the frame: 5-12 ms at CPU 4x, the largest part of the round-start spike. Now each animation has two names with the
+   same keyframes, and a restart switches between them (`restartAnimation`). Changing the animation name restarts
+   it without a layout read. It looks the same.
+4. **Not changed:**
+   - **Level changes** (30-620 ms, below) recompile shaders. They happen only on Auto's level steps (only in the
+     roam or the menu) and in the pause menu, which is the existing W2F/W2H rule. Making them cheaper would mean
+     keeping every level's shaders compiled, which is a bigger change. The new hitch log will show if they ever land
+     mid-round.
+   - **The first wheel-blur disc** (`1 new geometry(s)`, 8-20 ms at 4-6x) is a geometry upload on first draw.
+     Its shader is already warmed. It is within the frame-to-frame noise and shows once per page load, so it is
+     left alone.
+   - **Car tumbles off / life lost** frames: their extra time is Rapier's step (the car's contacts and the fall), which
+     is physics and is not to be touched.
+
+### W2I measurements
+
+Headless Chrome on the dev laptop's real GPU (RTX 4060 via D3D11; software rendering hides the canvas-resize wait),
+dev server with the fake clock and dev hooks (`__app.setAutoScale` forces Auto's scale; a match is seeded and stepped),
+975x462 css px at dpr 2.34 like the Nothing 2a, CPU slowed 4x and 6x. **Our code's time (JS ms) of the frame**.
+Plain = median of all frames without an event. Laptop GPU timings vary run to run by about +-30%. Treat single frames
+as rough numbers.
+
+Resolution steps (17 forced steps between 0.5 and 1.0, mid-roam and mid-round), JS ms, plain median -> step median / max:
+
+| Level, CPU | Before | After |
+|---|---|---|
+| Low 4x | 7.1 -> 14.0 / 24.1 | 6.9 -> **8.5 / 15.7** |
+| Low 6x | 12.6 -> 20.1 / 39.5 | 13.1 -> **15.1 / 20.7** |
+| Medium 4x | 8.5 -> 14.3 / 26.2 | 9.6 -> **11.0 / 19.4** |
+| Medium 4x, interleaved re-run x2 | 9.8 / 10.5 -> 16.2 / 17.6 | 8.3 / 7.7 -> **10.5 / 9.4** |
+| Medium 6x | 18.2 -> 24.7 / 54.7 | 16.5 -> **18.5 / 25.4** |
+| High 4x | 11.5 -> 18.1 / 35.9 | 11.0 -> **12.5 / 32.4** |
+| High 6x | 19.3 -> 28.4 / 77.0 | 17.1 -> **19.7 / 52.2** |
+| Medium 4x, software rendering | 11.9 -> 41.3 / 66.4 | 10.2 -> **20.0 / 24.2** |
+
+A step now costs about 1-3 ms over a plain frame, against 6-9 ms before (step medians). The worst steps are a third to
+a half lower. With software rendering, where the canvas resize is very slow, the step is half.
+
+A seeded bots-only match (4940 frames, Medium, rounds with a ring fall), JS ms of the event frames:
+
+| Event | Before 4x | After 4x | Before 6x | After 6x |
+|---|---|---|---|---|
+| Plain frame (median) | 6.7 | 6.0 | 13.7 | 11.1 |
+| Round start (`round N running`), rounds 1-4 | 22.3, 21.3, 15.0, 11.5 | **11.6, 9.8, 10.0, 9.2** | 39.5, 29.8, 31.7, 30.1 | **13.6, 33.0, 18.6, 16.6** |
+| Tiles vanish + round result | 8.7-16.3 | 5.9-13.2 | 13.7-29.8 | 11.7-15.7 |
+| Roam start (ring falls + tiles return + respawn) | 7.4-50.3 | 6.8-12.4 | 13.0-88.5 | 14.1-20.6 |
+| Car tumbles off (median / max) | 10.1 / 21.2 | 8.2 / 21.8 | 17.6 / 50.5 | 14.8 / 54.9 |
+| Life lost (median) | 8.7 | 8.9 | 18.5 | 19.0 |
+| End screen | 15.3 | 12.5 | 19.9 | 18.1 |
+| First wheel-blur disc (`1 new geometry`) | 12.5 | 8.4 | 19.7 | 17.5 |
+
+The 50 / 88 ms roam-start frames in the before run were not repeatable: a profiled re-run of the same frame took
+19 ms. They are noise from the laptop, not that event.
+
+Level changes (pause menu, Medium start, JS ms, 4x / 6x), unchanged by design:
+
+| Change | Before | After |
+|---|---|---|
+| -> Low (first time) | 552 / 625 | 451 / 522 |
+| -> Medium (first time back) | 122 / 217 | 108 / 153 |
+| -> High | 28 / 108 | 24 / 50 |
+| -> Medium | 36 / 75 | 39 / 46 |
+| -> Low | 125 / 194 | 97 / 134 |
+
+Checks:
+- **Physics identical:** the seeded, stepped bots-only run (as W2H, 1410 ticks after Play) gives `778f011233` before
+  and after, 2 runs each.
+- **Looks the same:** the picture's pixels were read straight from the canvas (`readPixels`, real GPU), before vs
+  after, at scale 1.0, 0.7 and 0.5 on Low, Medium and High.
+  - Scale 1.0: identical (max difference 1 of 255).
+  - Scales 0.7 / 0.5: mean difference 1-2.5 of 255, max 8, and it was all film grain. The grain is a random hash
+    of the pixel's position, and the position comes out of a slightly different float sum. With grain off in both,
+    every case is identical to within 1 of 255, apart from a few single pixels (max 18 on one).
+  - Full page screenshots (what the browser shows, grain off), fractional scales: mean 0.2-0.3 of 255, max ~40 on
+    0.001% of pixels. The browser's upscale samples at very slightly different points, because the canvas's css
+    size is no longer a whole number of pixels. Scale 0.5 on High (an exact 2x): identical.
+  - The first comparison found the dust specks 1.4x too big at lowered scales (three.js sizes `PointsMaterial` by the
+    renderer's ratio). Fixed (item 2) and re-checked.
+- **W2F/W2G still hold:** the picture is unchanged, so the car outlines are unchanged too (they are drawn before the
+  post chain with the same `setLineScale` values). The round start is faster than before (above), and `warmUp` and
+  `compileForFirstFrame` are not changed.
+- **No new per-frame garbage:** the new code runs only on events (resolution/level/window changes, notes). Notes are
+  stored in two arrays that swap each frame. The renderer-counter check reads numbers only, and only with `?perf`.
+- `tsc`, `npm run build`, `npm run build:crazygames` pass.
+
+**What to look for in the next phone report (`?perf`, Nothing 2a):**
+- In the hitch log, each slow frame now names its events. A frame marked `res scale ...` should now cost about the
+  same as its neighbours in "our code". Before, a step added the canvas resize: on the phone probably 10-30 ms.
+- Frames with `round N running` should no longer stand out (the HUD layout is gone).
+- If a big frame shows `level -> ...`, a level step happened. That is a shader recompile and is expected only in the
+  roam. If it shows mid-round, tell me.
+- If a big frame shows `N new shader(s)` / `texture(s)` mid-match, something was not warmed up. Report which events
+  were next to it.
+- A big frame with no event at all is outside our code: the GPU, the browser, or garbage collection.
+- Check that the picture looks right at a lowered scale (Auto on Medium usually sits at 0.6-0.7). Check the screen
+  edges in particular: no stretched or repeated strip on the right or bottom, and the stars and dust look as before.
+  Also check that touch/drag look-around still works.
+- "Slowest 10 frames of the match" at the end of the report: the 214 ms frame (or its like) can no longer get lost.
+
 ## Plan shape
 
 1. Add a dev-only performance readout (fps, frame time, draw calls, memory) and measure a baseline on real devices.

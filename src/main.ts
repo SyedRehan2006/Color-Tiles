@@ -55,9 +55,9 @@ import { CAMERA_PARAMS, fairFov } from "./render/chaseCamera";
 import { initPlatform, platform as portal } from "./platform/platform"; // "portal": main.ts already has a tile "platform"
 import { setLineScale } from "./render/lineScale";
 import { outlineMsaaUniform } from "./render/carParts";
-import { autoInfo, getFrameCap, getLevelSpec, getRenderRatio, initQuality, onQualityChange, qualityFrame, qualityLabel, setSafeToSwitch, type LevelSpec } from "./render/quality";
+import { autoInfo, devSetRatioScale, getFrameCap, getLevelSpec, getRenderRatio, getTopRatio, initQuality, onQualityChange, qualityFrame, qualityLabel, setQualityChoice, setSafeToSwitch, type LevelSpec, type QualityChoice } from "./render/quality";
 import { BlobShadows } from "./render/blobShadows";
-import { PERF, PerfOverlay } from "./ui/perfOverlay";
+import { PERF, PerfOverlay, perfNote } from "./ui/perfOverlay";
 
 // Which mode this page was opened with (?mode=blur). Blur: one big glass platform, no tiles or rounds.
 const MODE = modeFromUrl();
@@ -84,15 +84,20 @@ performance.mark("boot:physics");
 // (MSAA on High, FXAA on Low/Medium, see postFx.ts). The pixel ratio comes from the graphics level (quality.ts).
 const renderer = new THREE.WebGLRenderer({ antialias: false });
 initQuality(renderer.getContext()); // reads the GPU name; Auto picks its starting level
+renderer.setPixelRatio(getTopRatio(window.devicePixelRatio || 1)); // the canvas is made for the level's top ratio (applyRenderSize)
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(getRenderRatio(window.devicePixelRatio || 1));
 renderer.info.autoReset = false; // the post chain renders several times a frame: count the whole frame (reset in animate)
 renderer.domElement.style.display = "block";
 renderer.domElement.style.touchAction = "none"; // touch drags look around instead of scrolling the page
 document.body.style.margin = "0";
 document.body.style.overflow = "hidden"; // no page scrolling or pull-to-refresh while driving on a phone
 document.body.style.overscrollBehavior = "none";
-document.body.appendChild(renderer.domElement);
+// The canvas sits in a window-sized box that cuts off what is outside it: at a lowered resolution the canvas is shown
+// larger than the window, with only its top-left part (the picture) in view (applyRenderSize)
+const canvasBox = document.createElement("div");
+canvasBox.style.cssText = "display:block;overflow:hidden";
+canvasBox.appendChild(renderer.domElement);
+document.body.appendChild(canvasBox);
 
 // Scene
 const scene = new THREE.Scene();
@@ -246,12 +251,14 @@ const visualPanel = RELEASE ? null : new VisualPanel(() => applyLook());
 if (import.meta.env.DEV && BLUR && !RELEASE) new PowerPanel(() => applyLook(), () => applyPlatformSettings());
 const rounds = new RoundController(tileGrid, settings);
 rounds.onTilesVanish = (tiles, ring) => {
+  if (PERF) perfNote(ring ? `ring falls (${tiles.length} tiles)` : `tiles vanish (${tiles.length})`);
   platform.vanish(tiles);
   tireFx.fadeAll(); // marks over vanishing tiles must not hang in the air
   if (ring) sfx.ringFall();
   else sfx.tilesVanish();
 };
 rounds.onTilesReturn = (tiles) => {
+  if (PERF) perfNote(`tiles return (${tiles.length})`);
   platform.restore(tiles);
   sfx.tilesReturn();
 };
@@ -453,6 +460,7 @@ function updateMusicIntensity() {
 // Drop a car from the sky onto a tile: never on the outer ring, as far as possible from the cars
 // standing on the platform and from the cars already dropped in this batch (`used`).
 function dropAt(r: Racer, used: number[] = []) {
+  perfNote("respawn");
   if (BLUR) return dropInMiddle(r);
   const occupied = used.slice();
   for (const o of racers) {
@@ -591,6 +599,7 @@ const justOut: Racer[] = [];
 // A car fell off the platform (or onto a vanished tile). Every fall costs a life, in a round or in
 // the free roam. r.fallen makes this happen once per fall, so a fall can never cost two lives.
 function loseLife(r: Racer) {
+  perfNote("life lost");
   if (r.doomedAt < 0) r.doomedAt = matchClock;
   r.livesAtFall = r.lives;
   r.tieRoll = Math.random();
@@ -637,6 +646,7 @@ function aliveCount() {
 
 const lastEnd = { title: "", text: "" };
 function showEnd(title: string, text: string) {
+  perfNote("end screen");
   const first = !overlayUp;
   if (title === "YOU WIN!") sfx.win();
   else if (first) sfx.lose();
@@ -906,19 +916,49 @@ applyVisuals();
 
 // Canvas size and render resolution: the window size, at the pixel ratio the graphics level (and Auto's dynamic
 // resolution) asks for. Called on resize and whenever that ratio changes.
+// W2I: the canvas and the post chain's images are made for the level's top ratio and only remade when the window or
+// that top ratio changes (a level change, a resize). Auto's resolution steps draw a smaller picture into the top-left
+// part of the canvas (postFx.ts, REGION_GLSL), and the canvas is shown larger than the window by the same factor, so
+// exactly that part fills the window: on screen the same as a smaller canvas stretched to the window, as before.
+// Resizing the canvas and remaking the images on every step froze the game for ~10-50 ms on a phone.
+// Unity comparison: dynamic resolution with ScalableBufferManager instead of changing Screen.SetResolution.
 let appliedRatio = 0;
+let appliedScale = 1; // Auto's resolution scale at the last applyRenderSize (for the ?perf hitch log)
+let pictureW = 1; // the picture's size in pixels (the part of the canvas in use)
+let pictureH = 1;
+let canvasFor = ""; // window size and top ratio the canvas was last made for
 function applyRenderSize() {
-  appliedRatio = getRenderRatio(window.devicePixelRatio || 1);
-  camera.aspect = window.innerWidth / window.innerHeight;
+  const dpr = window.devicePixelRatio || 1;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  appliedRatio = getRenderRatio(dpr);
+  appliedScale = autoInfo().scale;
+  const top = Math.max(appliedRatio, getTopRatio(dpr));
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(appliedRatio);
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  postFx.setSize(window.innerWidth, window.innerHeight, appliedRatio);
-  synthWorld.setPixelRatio(appliedRatio);
+  const key = `${w}x${h}@${top}`;
+  if (key !== canvasFor) {
+    canvasFor = key;
+    renderer.setDrawingBufferSize(w, h, top); // size and ratio at once: one canvas resize
+    canvasBox.style.width = `${w}px`;
+    canvasBox.style.height = `${h}px`;
+  }
+  postFx.setSize(w, h, appliedRatio, top);
+  pictureW = postFx.pictureWidth;
+  pictureH = postFx.pictureHeight;
+  const c = renderer.domElement;
+  c.style.width = `${(w * c.width) / pictureW}px`; // the picture's pictureW pixels span the window's w css pixels
+  c.style.height = `${(h * c.height) / pictureH}px`;
+  // three.js sizes PointsMaterial points by the renderer's ratio (the top ratio): scaled back to the picture's ratio
+  synthWorld.setPixelRatio(appliedRatio, renderer.getPixelRatio());
+  combatFx?.setPixelRatio(appliedRatio, renderer.getPixelRatio());
   // shader line widths stay the same on screen (lineScale.ts); thin car parts stay a pixel thick
-  setLineScale(appliedRatio, window.devicePixelRatio || 1, renderer.domElement.width, renderer.domElement.height);
+  setLineScale(appliedRatio, dpr, pictureW, pictureH);
 }
-window.addEventListener("resize", applyRenderSize);
+window.addEventListener("resize", () => {
+  perfNote("window resize");
+  applyRenderSize();
+});
 
 // Graphics level (src/render/quality.ts) -> car effects, post chain (anti-aliasing, bloom), shadows, the look and
 // the resolution. Runs at startup and whenever the level changes (the pause menu, or Auto stepping).
@@ -1014,7 +1054,10 @@ function uploadTextures(objects: THREE.Object3D[]) {
   }
 }
 const warmTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
-onQualityChange(() => applyQuality());
+onQualityChange(() => {
+  if (PERF) perfNote(`level -> ${qualityLabel()}`);
+  applyQuality();
+});
 applyQuality(true);
 // The shaders compile while the SDK finishes loading. The first frame (and the menu) waits for both, so loadingStop
 // and the menu come with the SDK ready, as before.
@@ -1023,7 +1066,7 @@ await Promise.all([
   sdkWait,
 ]);
 initTestFullscreen(); // phone tests on the GitHub copy only; never on CrazyGames (src/ui/testFullscreen.ts)
-const perf = PERF ? new PerfOverlay(renderer) : null; // ?perf: the readout and match report (every build)
+const perf = PERF ? new PerfOverlay(renderer, () => [pictureW, pictureH, appliedRatio]) : null; // ?perf: the readout and match report (every build)
 
 // Game loop with a fixed physics timestep (like FixedUpdate + Update)
 // Input + debug readout (temporary)
@@ -1131,6 +1174,8 @@ let frameDue = 0;
 let perfLive = false;
 let perfClock = 0;
 let perfSteps = 0; // physics steps run this frame (the hitch log shows them)
+let perfRoundState = ""; // round state and number last noted in the hitch log
+let perfRound = -1;
 // What the game is doing, for the hitch log (only read on a slow frame)
 perf?.setLabel(() => (BLUR ? appState : `${appState} ${rounds.state} round ${rounds.round} ${rounds.timeLeft.toFixed(1)}s, ${lastAlive} alive`));
 
@@ -1139,8 +1184,8 @@ if (import.meta.env.DEV) {
   (window as unknown as Record<string, unknown>).__perf = {
     cars: () => racers.map((r) => [r.x, r.y, r.z, r.yaw, r.lives, r.fallen ? 1 : 0]),
     clock: () => matchClock,
-    quality: () => ({ label: qualityLabel(), ratio: renderer.getPixelRatio(), cap: getFrameCap(), ...autoInfo() }),
-    info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, programs: renderer.info.programs?.length ?? 0, ratio: renderer.getPixelRatio(), canvas: [renderer.domElement.width, renderer.domElement.height], blobs: blobShadows.count }),
+    quality: () => ({ label: qualityLabel(), ratio: appliedRatio, cap: getFrameCap(), ...autoInfo() }),
+    info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, programs: renderer.info.programs?.length ?? 0, ratio: appliedRatio, canvas: [pictureW, pictureH], blobs: blobShadows.count }),
   };
 }
 
@@ -1264,6 +1309,7 @@ function animate() {
       if (r.fallen || r.tumbling) continue;
       const lost = r.controller.resolveGround();
       if (lost) {
+        perfNote("car tumbles off");
         r.startTumble(lost); // lost its footing: becomes a free rigid body
         const v = r.body.linvel();
         const strength = Math.min(1, Math.hypot(v.x, v.z) / SLOWMO_FULL_SPEED); // 0 = slid off, 1 = fast
@@ -1328,6 +1374,7 @@ function animate() {
       const aliveNow = aliveCount();
       const fellNow = justOut.slice();
       justOut.length = 0;
+      perfNote("car out");
       if (fellNow.some((r) => r !== player)) sfx.carOut();
       if (racers.length > 1 && aliveNow <= 1 && !matchOver) {
         endMatch(fellNow, aliveNow); // last car standing; if the last ones fell together the tie-break picks
@@ -1567,8 +1614,16 @@ function animate() {
   // waits for a calm moment: not during a round.
   setSafeToSwitch(appState !== "playing" || matchOver || (!BLUR && rounds.state === "roam"));
   qualityFrame(rawDt);
-  if (getRenderRatio(window.devicePixelRatio || 1) !== appliedRatio) applyRenderSize();
+  if (getRenderRatio(window.devicePixelRatio || 1) !== appliedRatio) {
+    if (PERF) perfNote(`res scale ${appliedScale.toFixed(2)}->${autoInfo().scale.toFixed(2)} (ratio ${appliedRatio.toFixed(2)}->${getRenderRatio(window.devicePixelRatio || 1).toFixed(2)})`);
+    applyRenderSize();
+  }
   if (perf) {
+    if (!BLUR && (rounds.state !== perfRoundState || rounds.round !== perfRound)) {
+      perfRoundState = rounds.state;
+      perfRound = rounds.round;
+      perfNote(`round ${rounds.round} ${rounds.state}`);
+    }
     // A match runs from its start (matchClock back to 0) until a winner is decided or the player leaves for the menu
     const live = !matchOver && appState !== "menu" && appState !== "loading";
     if (live && (!perfLive || matchClock < perfClock)) {
@@ -1618,6 +1673,11 @@ if (import.meta.env.DEV) {
     camera: () => camera,
     racers: () => racers,
     postFx: () => postFx,
+    // Frame-spike tests (W2I): force Auto's resolution scale, the ?perf overlay (its event notes), the round controller
+    setAutoScale: (s: number) => devSetRatioScale(s),
+    setQuality: (c: QualityChoice) => setQualityChoice(c),
+    perf: () => perf,
+    rounds: () => rounds,
   };
 }
 animate();
