@@ -85,6 +85,12 @@ Color Tiles has no dash/boost ability today. It could mean:
 - **Performance (#1):** every effect gets a place on the Low / Medium / High levels. Wheels and body motion cost almost nothing and stay on everywhere. Particles, trails and decals scale down or turn off on Low. The **tile colors stay most visible**: car effects must never hide or wash out the tiles (skid marks fade fast, smoke stays thin).
 - **Multiplayer (#2, later):** effects must run from what every client knows about every car (position, speed, steer, drifting, grounded), not from the local player's input. So other players' cars look the same as yours. Most of the existing effects already work this way.
 - **All 8 cars at once:** effects are pooled (no new objects while playing), as `tireFx.ts` already does. Only cars near the camera make particles.
+- **LOD rule for cosmetic effects (decided 2026-12-11), strictly like Unity's LOD Group:** what a player owns always shows;
+  the graphics level and the distance only decide how detailed it is. Every effect that can be a cosmetic (skid color,
+  smoke, trails, sparks, boost flames...) gets a version per level: full (High), reduced (Medium), lite (Low), never "off"
+  for the player's own car. Other cars step down with distance (full -> lite -> off). The garage preview always shows the
+  full version. Each lite version is measured on the weakest test phone before shipping. Full rule and reasons:
+  `10_monetization.md`, "Cosmetics on every graphics level".
 
 ## Who does what
 

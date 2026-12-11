@@ -115,6 +115,26 @@ Topics, in order:
 - Online, the match **doesn't pause** for an ad. Ads only play **after** the match, on the results screen or when leaving it.
 - **Rematch with the same players:** an ad shouldn't make a player miss the start of the rematch. Either the room waits for everyone, or the midgame plays only when leaving for the menu / new matchmaking. Decided with #2.
 
+## Cosmetics on every graphics level: the LOD rule (decided 2026-12-11)
+
+Problem: Low turns off skid marks, smoke, wheel blur and sparks; Medium also has no light trails, headlight glow or exhaust
+pops. A player on Low who buys or earns an effect cosmetic would never see it. **Rule: what you own always shows; the
+graphics level only decides how detailed it is.** Built strictly like Unity's LOD Group: every cosmetic has a version for
+each level, nothing is "Medium/High only". Same rule in `06_car-effects.md`.
+
+1. **Color cosmetics look the same on every level** (paint, wheels, underglow / outline / skid / trail colors): a color
+   costs nothing. Most of the shop should be these.
+2. **Effect cosmetics have a Low (lite) version, required before they go in the shop.** Examples: skid marks without
+   smoke and shorter; trails with fewer, shorter segments; sparks and boost flames with a few particles.
+3. **Distance LOD per car:** the player's own car always shows its owned effects (lite on Low). Other cars show theirs
+   near the camera and step down (lite, then off) with distance. Online, other players' cosmetics follow the same rule on
+   your screen.
+4. **Garage / shop preview always shows the full version** (one car on screen, every device can afford it).
+5. **Measured before shipping:** each lite version on the weakest test phone, own car on. Too slow = make it cheaper,
+   never hide it.
+
+Built with the cosmetics (#9) and car effects (#5) work, not in Wave 2.
+
 ## Who does what
 
 - **Claude:** the ad calls (already in the #7 platform layer), placements, the coins/XP system, garage, rewards, caps, and tests in local SDK mode.
