@@ -9,16 +9,18 @@
 const STORAGE_KEY = "car-color-tiles-audio";
 
 interface Prefs {
+  master: number; // 0..1 (Settings -> Audio -> Master, P5a)
   music: number; // 0..1
   sfx: number; // 0..1
   muted: boolean;
 }
-const prefs: Prefs = { music: 0.6, sfx: 0.8, muted: false };
+const prefs: Prefs = { master: 1, music: 0.6, sfx: 0.8, muted: false };
 
 try {
   const raw = localStorage.getItem(STORAGE_KEY);
   if (raw) {
     const saved = JSON.parse(raw) as Partial<Prefs>;
+    if (typeof saved.master === "number") prefs.master = Math.min(1, Math.max(0, saved.master));
     if (typeof saved.music === "number") prefs.music = Math.min(1, Math.max(0, saved.music));
     if (typeof saved.sfx === "number") prefs.sfx = Math.min(1, Math.max(0, saved.sfx));
     if (typeof saved.muted === "boolean") prefs.muted = saved.muted;
@@ -84,6 +86,9 @@ class AudioEngine {
   get muted() {
     return prefs.muted;
   }
+  get masterVolume() {
+    return prefs.master;
+  }
   get musicVolume() {
     return prefs.music;
   }
@@ -146,7 +151,7 @@ class AudioEngine {
     comp.release.value = 0.2;
     comp.connect(ctx.destination);
     this.master = ctx.createGain();
-    this.master.gain.value = prefs.muted || this.forced ? 0 : 1;
+    this.master.gain.value = prefs.muted || this.forced ? 0 : prefs.master;
     this.master.connect(comp);
 
     this.sfxBus = ctx.createGain();
@@ -182,11 +187,16 @@ class AudioEngine {
     this.applyMute();
   }
   private applyMute() {
-    if (this.ctx) this.master.gain.setTargetAtTime(prefs.muted || this.forced ? 0 : 1, this.ctx.currentTime, 0.03);
+    if (this.ctx) this.master.gain.setTargetAtTime(prefs.muted || this.forced ? 0 : prefs.master, this.ctx.currentTime, 0.03);
   }
   toggleMuted() {
     this.setMuted(!prefs.muted);
     return prefs.muted;
+  }
+  setMasterVolume(v: number) {
+    prefs.master = Math.min(1, Math.max(0, v));
+    savePrefs();
+    this.applyMute();
   }
   setMusicVolume(v: number) {
     prefs.music = Math.min(1, Math.max(0, v));

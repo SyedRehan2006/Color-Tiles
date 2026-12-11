@@ -152,3 +152,57 @@ The user likes both mockup styles (A Neon, B Juicy) and wants to try both. Plan:
 
 1. ~~Which screens to mock up first?~~ HUD + main menu + lives-left (done).
 2. ~~First-time flow~~: replaced by the drivable main menu above.
+
+## Built in P5a (2026-12-12): theme layer + menu screens
+
+Spec: `docs/release/impl/P5a_ui-theme-menus.md`. P5b (HUD, lives-left, eliminated, results, personal bests) and P6
+(drivable menu, transition, podium) build on this.
+
+**What was built**
+- **Theme layer** (`src/ui/theme.ts`): CSS variables + base components for both styles (panel, card, buttons
+  primary/secondary/big, icon button, tabs, rows, toggle, slider, select, segmented choice, badge, key caps, title
+  text, popup), switched by `<html data-ui-style="neon|juicy">`. Sizes are in screen-height units with px minimums
+  ("match height", like Unity's Canvas Scaler); touch targets at least 48 px; safe areas respected; screens sit in a
+  16:9 area on wide desktop screens (ultrawide: panels stay in the middle), full width on phones/tablets; a tighter
+  layout below 1.5:1 (4:3 tablets). `html.ui-touch` marks phones/tablets (from the SDK device type).
+- **Fonts shipped with the game** (`public/fonts/`, latin only, no Google Fonts requests): Audiowide (Neon titles),
+  Rajdhani Bold (Neon text), Lilita One (Juicy titles), Nunito (Juicy text). All four are under the **SIL Open Font
+  License 1.1** (licence files `public/fonts/OFL-*.txt` ship next to them, as the OFL asks). A font file only
+  downloads when text on screen uses it, so the style not in use costs nothing. ~14 + 16 kB (Neon), ~11 + 39 kB (Juicy).
+- **String table** (`src/ui/strings.ts`): every menu/pause/settings/how-to text, keyed, English only.
+- **Loading screen** (`index.html`): title + progress bar in the picked style, there from the first moment (before the
+  game file runs), real progress from the `boot:*` stages (a creep in between so it never looks stuck), fades out
+  when the first picture is drawn (`appState.ts`). No images.
+- **Main menu** (`src/ui/mainMenu.ts`): title top left, player (CrazyGames name + avatar, or guest) + login link +
+  How to play + Settings top right, PLAY (Enter) and the mode cards bottom left (Blur: "COMING SOON", not playable in
+  the release build; still loads on the dev server), key hint bottom centre (desktop only). The middle stays free.
+  Hooks for later: `mainMenu.slots.stats` (P5b "Your stats" card) and `mainMenu.slots.multiplayer` (empty = hidden).
+- **Settings** (`src/ui/settingsScreen.ts`): one card with tabs. Graphics = the existing Auto/Low/Medium/High and Max
+  FPS selects, behaviour unchanged. Audio = Master (new, `audio.setMasterVolume`), Music, Effects. Controls = key list
+  on desktop, touch options on phones/tablets (steering, button size, opacity, left-handed, vibration, show hints
+  again, reset). Dev tab (not in the release build): UI style toggle, popup demo, "show how-to again".
+- **Pause** (`src/ui/menus.ts`): Resume, Restart, Settings, How to play, Leave to menu. P on desktop, the pause button
+  (now 48 px, same spot) on touch. No Escape. P while Settings/How to play is open over the pause menu resumes and
+  closes them.
+- **How to play** (`src/ui/howToPlay.ts`): the rule in four steps + the controls (keys on desktop, the touch buttons'
+  own icons on phones/tablets). From the menu and pause always; on phones/tablets also once before the first match
+  (`neo-rider-howto-seen` in localStorage).
+- **Popup** (`src/ui/popup.ts`): `showPopup({ title, text, buttons })`, one shared style. Demo: Settings -> Dev ->
+  Popup demo, or `__app.popup({...})` in the dev console.
+- **Portrait on phones**: outside CrazyGames a "Rotate your phone" note covers the game in portrait (CrazyGames shows
+  its own prompt); underneath, the menu re-fits and nothing stretches.
+- Existing UI re-coloured from the theme variables, layout unchanged: HUD (`hud.ts`) fonts/colours, sound button,
+  test fullscreen button. Touch controls already followed the style; their fonts are now really loaded.
+- Focus rule (CrazyGames): a button clicked with mouse/finger gives the keyboard back at once (`theme.ts`), selects
+  and sliders too, so Space/Enter/arrows never press a menu button while driving.
+
+**How to switch the style (testing only)**: add `?ui=juicy` or `?ui=neon` to the address (any build, including the
+GitHub Pages copy), or on the dev server Settings -> DEV -> UI style. The choice is remembered on that device
+(`neo-rider-ui-style`). Default: Neon.
+
+**What to test**
+1. Both styles on desktop, a phone and a tablet: menu, Settings (all tabs), How to play, pause, the loading screen.
+2. Phone/tablet: the How to play card before your first match (Settings -> DEV -> "show how-to again" to see it again).
+3. Keyboard: Enter plays, P pauses/resumes, clicking menu buttons then driving never re-presses them.
+4. Text readable in the small CrazyGames iframe (800×450), and on a 4:3 iPad.
+5. Which style you prefer (the pick decides P5b's HUD look).

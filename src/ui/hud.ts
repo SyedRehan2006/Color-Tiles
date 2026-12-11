@@ -1,4 +1,5 @@
 // On-screen display (plain HTML on top of the canvas). Unity comparison: a screen-space overlay Canvas.
+// Fonts and colours come from the UI theme variables (src/ui/theme.ts, P5a); the layout is the old one until P5b.
 
 // The pop-in animations' keyframes, each used under two names (restartAnimation)
 const NOTICE_KEYS = "0% { opacity: 0; } 8% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; }";
@@ -7,41 +8,41 @@ const POP_KEYS =
   "70% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }";
 
 const STYLE = `
-.hud { position: fixed; inset: 0; pointer-events: none; font-family: system-ui, "Segoe UI", sans-serif; user-select: none; }
+.hud { position: fixed; inset: 0; pointer-events: none; font-family: var(--ui-font, system-ui), system-ui, "Segoe UI", sans-serif; user-select: none; }
 .hud-top { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px;
-  padding: 8px 18px; border-radius: 16px; background: rgba(20, 24, 40, 0.55); color: #fff; text-shadow: 0 2px 4px rgba(0,0,0,0.5); }
+  padding: 8px 18px; border-radius: 16px; background: var(--ui-chip-bg, rgba(20, 24, 40, 0.55)); color: var(--ui-chip-fg, #fff); text-shadow: 0 2px 4px rgba(0,0,0,0.5); }
 .hud-swatch { width: 44px; height: 44px; border-radius: 10px; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.4); }
 .hud-label { font-size: 13px; letter-spacing: 2px; opacity: 0.8; }
 .hud-color { font-size: 30px; font-weight: 800; letter-spacing: 1px; line-height: 1; }
 .hud-time { min-width: 56px; text-align: center; font-size: 46px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .hud-time.urgent { color: #ff5a5a; }
 .hud-spectate { position: absolute; top: 100px; left: 50%; transform: translateX(-50%); display: none; flex-direction: column; align-items: center; gap: 2px;
-  padding: 6px 20px; border-radius: 14px; background: rgba(20, 24, 40, 0.55); color: #fff; text-shadow: 0 2px 4px rgba(0,0,0,0.5); white-space: nowrap; }
+  padding: 6px 20px; border-radius: 14px; background: var(--ui-chip-bg, rgba(20, 24, 40, 0.55)); color: var(--ui-chip-fg, #fff); text-shadow: 0 2px 4px rgba(0,0,0,0.5); white-space: nowrap; }
 .hud-spectate.show { display: flex; }
 .hud-spectate-title { font-size: 13px; letter-spacing: 3px; opacity: 0.8; }
 .hud-spectate-time { font-size: 22px; font-weight: 800; letter-spacing: 1px; }
 .hud-round { position: absolute; top: 14px; right: 16px; color: #fff; font-size: 16px; font-weight: 700; text-shadow: 0 2px 4px rgba(0,0,0,0.6); }
-.hud-lives { position: absolute; top: 40px; right: 16px; color: #ff4d6d; font-size: 28px; letter-spacing: 3px; text-shadow: 0 2px 4px rgba(0,0,0,0.6); }
+.hud-lives { position: absolute; top: 40px; right: 16px; color: var(--ui-heart, #ff4d6d); font-size: 28px; letter-spacing: 3px; text-shadow: 0 2px 4px rgba(0,0,0,0.6); }
 .hud-lives .lost { color: #fff; opacity: 0.3; }
 .hud-alive { position: absolute; top: 76px; right: 16px; color: #fff; font-size: 16px; font-weight: 700; text-shadow: 0 2px 4px rgba(0,0,0,0.6); }
 .hud-over { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
   background: rgba(10, 12, 24, 0.6); color: #fff; text-align: center; }
 .hud-over.show { display: flex; }
-.hud-over h1 { margin: 0; font-size: 72px; font-weight: 900; letter-spacing: 4px; text-shadow: 0 4px 0 rgba(0,0,0,0.4); }
+.hud-over h1 { margin: 0; font-size: 72px; font-weight: var(--ui-display-w, 900); font-family: var(--ui-font-display, inherit); letter-spacing: 4px; text-shadow: 0 4px 0 rgba(0,0,0,0.4); }
 .hud-over p { margin: 0; font-size: 22px; opacity: 0.9; }
 .hud-over button { pointer-events: auto; margin-top: 8px; padding: 14px 36px; font-size: 22px; font-weight: 800; border: 0; border-radius: 14px;
-  background: #ffd23f; color: #222; cursor: pointer; box-shadow: 0 4px 0 rgba(0,0,0,0.35); }
-.hud-over button:hover { background: #ffe066; }
+  background: var(--ui-yellow, #ffd23f); color: var(--ui-ink, #222); cursor: pointer; font-family: var(--ui-font-display, inherit); font-weight: var(--ui-display-w, 800); box-shadow: 0 4px 0 rgba(0,0,0,0.35); }
+.hud-over button:hover { filter: brightness(1.1); }
 .hud-over button.hud-over-menu { margin-top: 0; padding: 10px 30px; font-size: 18px; background: rgba(255,255,255,0.15); color: #fff; }
 .hud-over button.hud-over-menu:hover { background: rgba(255,255,255,0.28); }
 .hud-over small { opacity: 0.7; font-size: 14px; }
 .hud-notice { position: absolute; top: 92px; left: 50%; transform: translateX(-50%); padding: 6px 16px; border-radius: 12px; white-space: nowrap;
-  background: rgba(20, 24, 40, 0.7); color: #fff; font-size: 18px; font-weight: 800; letter-spacing: 2px; opacity: 0; }
+  background: var(--ui-chip-bg, rgba(20, 24, 40, 0.7)); color: var(--ui-chip-fg, #fff); font-size: 18px; font-weight: 800; letter-spacing: 2px; opacity: 0; }
 .hud-notice.go { animation: hud-notice 3s ease-out; }
 .hud-notice.go2 { animation: hud-notice2 3s ease-out; }
 @keyframes hud-notice { ${NOTICE_KEYS} }
 @keyframes hud-notice2 { ${NOTICE_KEYS} }
-.hud-flash { position: absolute; top: 30%; left: 50%; transform: translate(-50%, -50%); font-size: 84px; font-weight: 900; letter-spacing: 4px;
+.hud-flash { position: absolute; top: 30%; left: 50%; transform: translate(-50%, -50%); font-size: 84px; font-weight: var(--ui-display-w, 900); font-family: var(--ui-font-display, inherit); letter-spacing: 4px;
   color: #fff; opacity: 0; text-shadow: 0 4px 0 rgba(0,0,0,0.35), 0 0 24px rgba(0,0,0,0.4); -webkit-text-stroke: 3px rgba(0,0,0,0.35); }
 .hud-flash.go { animation: hud-pop 1.1s ease-out; }
 .hud-flash.go2 { animation: hud-pop2 1.1s ease-out; }

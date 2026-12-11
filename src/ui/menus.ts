@@ -1,79 +1,100 @@
-// Pause menu and the pause button (plain HTML over the canvas, like the HUD).
-// The main menu is src/ui/mainMenu.ts, an overlay on the same page.
-import { createVolumeSliders } from "../audio/audioUi";
-import { createGraphicsSelects } from "./graphicsSelects";
+// Pause menu and the pause button (P5a: theme layer, src/ui/theme.ts). Plain HTML over the canvas, like the HUD.
+// Pause: Resume, Restart, Settings, How to play, Leave to menu. P (desktop) and the "II" button (touch) open it;
+// never Escape (on CrazyGames it exits fullscreen). The main menu is src/ui/mainMenu.ts, an overlay on the same page.
+import type { HowToPlay } from "./howToPlay";
+import { releaseFocus } from "./howToPlay";
+import type { SettingsScreen } from "./settingsScreen";
+import { t } from "./strings";
+import { UI_ICON, h, uiButton } from "./theme";
 
+// The pause button keeps its old spot (top right, under the HUD's round/lives/cars text; P5b redoes the HUD), now
+// 48 px for fingers (same centre as the old 40 px button).
 const STYLE = `
-.mn { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
-  z-index: 10; color: #fff; text-align: center; font-family: system-ui, "Segoe UI", sans-serif; user-select: none; }
-.mn.show { display: flex; }
-.mn-pause { background: rgba(10, 12, 24, 0.6); }
-.mn h1 { margin: 0; font-size: 72px; font-weight: 900; letter-spacing: 4px; line-height: 1; text-shadow: 0 4px 0 rgba(0,0,0,0.4); }
-.mn h2 { margin: 0 0 6px; font-size: 52px; font-weight: 900; letter-spacing: 4px; text-shadow: 0 4px 0 rgba(0,0,0,0.4); }
-.mn p { margin: 0 0 10px; font-size: 18px; opacity: 0.85; }
-.mn button { min-width: 240px; padding: 14px 36px; font-size: 22px; font-weight: 800; border: 0; border-radius: 14px; cursor: pointer;
-  background: rgba(255,255,255,0.15); color: #fff; box-shadow: 0 4px 0 rgba(0,0,0,0.35); }
-.mn button:hover { background: rgba(255,255,255,0.28); }
-.mn button.primary { background: #ffd23f; color: #222; }
-.mn button.primary:hover { background: #ffe066; }
-.mn small { opacity: 0.65; font-size: 14px; line-height: 1.6; }
-.mn-pausebtn { position: fixed; top: 108px; right: 16px; width: 40px; height: 40px; border-radius: 50%; border: 0; cursor: pointer; z-index: 5;
-  background: rgba(20, 24, 40, 0.55); color: #fff; font-size: 16px; font-weight: 900; letter-spacing: 1px; }
-.mn-pausebtn:hover { background: rgba(20, 24, 40, 0.8); }
-@media (max-width: 600px) { .mn h1 { font-size: 44px; } .mn h2 { font-size: 36px; } }
+.mn-pause .ui-card { width: min(94cqw, max(280px, 58cqh)); align-items: stretch; text-align: center; }
+.mn-pause .ui-h { font-size: max(28px, 9cqh); margin-bottom: max(2px, 1cqh); }
+.mn-pause .ui-btn { width: 100%; }
+.mn-pause .ui-btn.primary { font-size: max(20px, 5cqh); min-height: max(52px, 10cqh); }
+.mn-pausebtn { position: fixed; top: 104px; right: 12px; z-index: 5; width: 48px; height: 48px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+  background: var(--ui-chip-bg); color: var(--ui-chip-fg); display: grid; place-items: center; -webkit-tap-highlight-color: transparent; }
+.mn-pausebtn svg { width: 20px; height: 20px; }
+html[data-ui-style="neon"] .mn-pausebtn { border: 1.5px solid #3df5ffb3; box-shadow: 0 0 10px #3df5ff55; color: #fff; }
+html[data-ui-style="juicy"] .mn-pausebtn { background: #ffffffd9; color: var(--ui-ink); box-shadow: 0 4px 0 #1a0f3a66; }
+.mn-pausebtn:hover { filter: brightness(1.25); }
 `;
 
 export interface MenuCallbacks {
   onPause: () => void; // the small pause button during play
   onResume: () => void; // pause menu: Resume
   onRestart: () => void; // pause menu: Restart match
-  onQuitToMenu: () => void; // pause menu: Main menu (back to the menu overlay, no reload)
+  onQuitToMenu: () => void; // pause menu: Leave to menu (back to the menu overlay, no reload)
 }
 
 export class Menus {
   private pause: HTMLDivElement;
   private pauseButton: HTMLButtonElement;
+  private paused = false;
 
-  constructor(cb: MenuCallbacks) {
+  private settings: SettingsScreen;
+  private howTo: HowToPlay;
+
+  constructor(cb: MenuCallbacks, settings: SettingsScreen, howTo: HowToPlay) {
+    this.settings = settings;
+    this.howTo = howTo;
     const style = document.createElement("style");
     style.textContent = STYLE;
     document.head.appendChild(style);
 
-    this.pause = document.createElement("div");
-    this.pause.className = "mn mn-pause";
-    this.pause.innerHTML = `<h2>PAUSED</h2>`;
-    const resume = this.button("Resume", "primary", cb.onResume);
-    const restart = this.button("Restart", "", cb.onRestart);
-    const quit = this.button("Main menu", "", cb.onQuitToMenu);
-    this.pause.append(resume, restart, quit, createVolumeSliders(), createGraphicsSelects()); // graphics: temporary, P5 moves it to Settings
+    this.pause = h("div", "ui-modal ui-layer mn-pause");
+    const card = h("div", "ui-card");
+    const title = h("h2", "ui-h");
+    title.textContent = t("paused");
+    const col = h("div", "ui-col");
+    col.append(
+      uiButton(t("resume"), "primary", cb.onResume),
+      uiButton(t("restart"), "", cb.onRestart),
+      uiButton(t("settings"), "", () => this.sub(() => this.settings.open(() => this.back()))),
+      uiButton(t("howToPlay"), "", () => this.sub(() => this.howTo.open(() => this.back()))),
+      uiButton(t("leave"), "", cb.onQuitToMenu),
+    );
+    card.append(title, col);
+    this.pause.appendChild(card);
 
     // Small pause button for mouse and touch players
-    this.pauseButton = document.createElement("button");
-    this.pauseButton.className = "mn-pausebtn";
-    this.pauseButton.textContent = "II";
-    this.pauseButton.title = "Pause (P)";
+    this.pauseButton = h("button", "mn-pausebtn", UI_ICON.pause);
+    this.pauseButton.type = "button";
+    this.pauseButton.title = t("pauseTip");
+    this.pauseButton.setAttribute("aria-label", t("pauseTip"));
     this.pauseButton.addEventListener("click", cb.onPause);
 
     document.body.append(this.pause, this.pauseButton);
   }
 
-  private button(label: string, cls: string, onClick: () => void) {
-    const b = document.createElement("button");
-    b.textContent = label;
-    if (cls) b.className = cls;
-    b.addEventListener("click", onClick);
-    return b;
+  // Settings / How to play open over the pause menu, which hides meanwhile and comes back when they close
+  private sub(open: () => void) {
+    this.pause.classList.remove("show");
+    open();
+  }
+  private back() {
+    if (this.paused) this.pause.classList.add("show");
   }
 
   showPause() {
+    this.paused = true;
     this.pause.classList.add("show");
     this.pauseButton.style.display = "none";
   }
 
-  // Back to the game: hide the pause menu, show the pause button.
+  // Back to the game: hide the pause menu (and Settings / How to play opened from it), show the pause button.
   // pauseButton false: also hide the pause button (in the main menu there is nothing to pause).
   hideAll(pauseButton = true) {
+    const wasPaused = this.paused;
+    this.paused = false;
     this.pause.classList.remove("show");
+    releaseFocus(this.pause);
+    if (wasPaused) {
+      this.settings.dismiss();
+      this.howTo.dismiss();
+    }
     this.pauseButton.style.display = pauseButton ? "" : "none";
   }
 }

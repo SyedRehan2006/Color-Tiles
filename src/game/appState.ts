@@ -20,7 +20,11 @@ export function sdkLoadingStop() {
   platform.loadingStop();
 }
 
-// The minimal loading line in index.html (#loading). Hidden once the world is ready.
+// The loading screen in index.html (#loading: title + progress bar, P5a). Fades out once the world is on screen,
+// then leaves the page.
 export function hideLoadingLine() {
-  document.getElementById("loading")?.remove();
+  const el = document.getElementById("loading");
+  if (!el || el.classList.contains("done")) return;
+  el.classList.add("done");
+  setTimeout(() => el.remove(), 400);
 }
