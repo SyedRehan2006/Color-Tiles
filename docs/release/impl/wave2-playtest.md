@@ -92,3 +92,10 @@ phase (roam, running, result), not tied to one event. So the slow frames come fr
 Only one exception: 0:06 in round 1 (58 ms, 24 ms our code), once. Unlimited on a 120 Hz screen also paces unevenly (95-105 fps).
 The user felt a big improvement on the retest, though no game code changed between the two tests (only the report).
 **Decided: locked as is.** The phone default stays Max 60. If it comes back, the next step is lowering GPU load on phones.
+
+## Outline glow (W2G) and engine shake (2026-12-11): locked
+
+W2G merged (c0ed1b5): the user confirmed on the Nothing 2a that the outlines and glow look much better.
+Engine shake test: with the shake on (`idleShake` 2 mm in `fxParams.ts`) the car moves by fractions of a pixel, so the
+outlines still shimmer a little. **Decided: shake off (0) for now; the user tunes it to a value where shake and shimmer
+balance during the final settings pass before shipping.** The code stays.

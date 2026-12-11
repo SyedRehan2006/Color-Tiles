@@ -309,7 +309,7 @@ export const CARFX_DEFAULTS: CarFxParams = {
   wheels: true, steerMax: 26, wheelspin: 2.2, airSpinDown: 0.6,
   wheelBlur: true, blurStart: 12, blurFull: 22, blurOpacity: 0.75,
   body: true, rollMax: 3.5, rollPerG: 2.2, pitchMax: 2.5, pitchPerG: 1.6, landDip: 0.045,
-  springHz: 2.2, springDamping: 0.75, idleShake: 0, // was 2 mm; off for the 2026-12-11 test (the code stays, set back to 2 to turn it on)
+  springHz: 2.2, springDamping: 0.75, idleShake: 0, // off (was 2 mm): the shake makes the thin outlines shimmer. Tune before shipping (wave2-playtest.md)
   brakeLights: true, brakeFlare: 2.6, brakeGlow: 0.65,
   headGlow: true, headGlowStrength: 0.22, headGlowLength: 5, headGlowWidth: 3.2, headGlowColor: 0xffe6c4,
   // The two "try once" effects are on here (dev and the normal build) so they can be judged; the release
