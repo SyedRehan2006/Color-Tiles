@@ -6,6 +6,27 @@ import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import type { NeonParams } from "./neonParams";
 import type { GradeParams, SpeedFxParams } from "./fxParams";
 
+// Dynamic resolution without new buffers (W2I). Every post image (the scene image, the bloom's bright image and blur
+// levels) is made once at the size of the level's top pixel ratio. When Auto lowers the resolution, each pass draws into
+// the bottom-left part of its image (viewport + scissor) and reads only that part: `region(uv, m)` turns the 0..1
+// coordinates a shader uses for "the whole picture" into coordinates of that part, and clamps them half a pixel inside
+// its edge, which gives exactly what the texture's own edge clamping gave when the image was that small. The canvas
+// keeps its size too: the final pass draws the picture into its top-left part and the page stretches the canvas so that
+// part fills the window (see main.ts applyRenderSize). Before, each step resized the canvas and freed and remade 12
+// images, a ~10-50 ms freeze on a phone (the canvas resize waits for the GPU to finish its queued work).
+// Unity comparison: dynamic resolution with ScalableBufferManager (render targets keep their size, the viewport scales).
+// m = (part width, part height, image width, image height) in pixels.
+const REGION_GLSL = /* glsl */ `
+  vec2 region(vec2 uv, vec4 m) { return clamp(uv * m.xy, vec2(0.5), m.xy - 0.5) / m.zw; }
+`;
+
+// Replace one piece of a three.js shader; stops loudly if three.js changed it (a silent miss would sample the wrong part)
+function patch(src: string, from: string | RegExp, to: string): string {
+  const out = src.replace(from, to);
+  if (out === src) throw new Error(`postFx: shader patch not found: ${from}`);
+  return out;
+}
+
 // The one full-screen pass after the bloom (P4: it replaces the four passes Clean, Output, Speed and Grade, which each
 // read and wrote the whole screen). In order, per pixel:
 //   1. Clean + Output: a bad pixel (NaN or infinity) becomes black, very large values are capped, and the HDR scene
@@ -21,6 +42,8 @@ const FinalShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) }, // one pixel in uv units
+    uSrc: { value: new THREE.Vector4(1, 1, 1, 1) }, // the part of the scene image in use (REGION_GLSL)
+    uOut: { value: new THREE.Vector4(1, 1, 0, 0) }, // drawn area -> picture uv: uv = vUv * xy + zw (the canvas edge column, see setSize)
     uFxaa: { value: 0 },
     uSpeedOn: { value: 0 },
     uGradeOn: { value: 0 },
@@ -59,6 +82,7 @@ const FinalShader = {
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform vec2 uTexel;
+    uniform vec4 uSrc, uOut;
     uniform float uFxaa, uSpeedOn, uGradeOn, uTime;
     uniform float uLevel, uBlur, uClear, uAspect, uLines, uLineAmt, uLineCount, uLineInner, uFringe, uSVig;
     uniform vec3 uColA; uniform vec3 uColB;
@@ -66,6 +90,8 @@ const FinalShader = {
     uniform float uTint, uContrast, uSat, uGVig, uVigSize, uCA, uGrain;
     varying vec2 vUv;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    ${REGION_GLSL}
+    vec4 tex(vec2 uv) { return texture2D(tDiffuse, region(uv, uSrc)); }
 
     // One scene pixel in screen colors (Clean + Output)
     vec3 toScreen(vec3 c) {
@@ -73,7 +99,7 @@ const FinalShader = {
       c = clamp(c, 0.0, 64.0);
       return sRGBTransferOETF(vec4(c, 1.0)).rgb;
     }
-    vec3 src(vec2 uv) { return toScreen(texture2D(tDiffuse, uv).rgb); }
+    vec3 src(vec2 uv) { return toScreen(tex(uv).rgb); }
 
     // FXAA (the small "FXAA 3 console" version): 5 brightness taps to find an edge and its direction, then a few taps
     // along it. Flat areas return after the first 5 taps.
@@ -83,11 +109,11 @@ const FinalShader = {
     // along its length and from frame to frame). Costs nothing: the alpha comes with taps that are read anyway.
     float lum(vec3 c) { return dot(min(c, vec3(1.0)), vec3(0.299, 0.587, 0.114)); }
     vec3 fxaa(vec2 uv) {
-      vec4 tM = texture2D(tDiffuse, uv);
-      vec4 tNW = texture2D(tDiffuse, uv + vec2(-1.0, -1.0) * uTexel);
-      vec4 tNE = texture2D(tDiffuse, uv + vec2(1.0, -1.0) * uTexel);
-      vec4 tSW = texture2D(tDiffuse, uv + vec2(-1.0, 1.0) * uTexel);
-      vec4 tSE = texture2D(tDiffuse, uv + vec2(1.0, 1.0) * uTexel);
+      vec4 tM = tex(uv);
+      vec4 tNW = tex(uv + vec2(-1.0, -1.0) * uTexel);
+      vec4 tNE = tex(uv + vec2(1.0, -1.0) * uTexel);
+      vec4 tSW = tex(uv + vec2(-1.0, 1.0) * uTexel);
+      vec4 tSE = tex(uv + vec2(1.0, 1.0) * uTexel);
       vec3 m = toScreen(tM.rgb);
       float minA = min(tM.a, min(min(tNW.a, tNE.a), min(tSW.a, tSE.a)));
       float keep = clamp(1.0 - (1.0 - minA) * 4.0, 0.0, 1.0); // 0 on or next to an outline (a quarter covered is enough)
@@ -112,7 +138,8 @@ const FinalShader = {
     vec3 base(vec2 uv) { return uFxaa > 0.5 ? fxaa(uv) : src(uv); }
 
     void main() {
-      vec2 gc = vUv - 0.5;
+      vec2 pUv = vUv * uOut.xy + uOut.zw; // where in the picture this pixel is (0..1)
+      vec2 gc = pUv - 0.5;
       float gr = length(gc);
       // Grade color fringing offset (only used when it moves the channels by more than half a pixel)
       vec2 caOff = gc * gr * uCA * uGradeOn;
@@ -120,7 +147,7 @@ const FinalShader = {
       vec3 col;
       if (uSpeedOn > 0.5) {
         vec2 center = vec2(0.5, 0.46);
-        vec2 d = vUv - center;
+        vec2 d = pUv - center;
         vec2 p = d * vec2(uAspect, 1.0);
         float r = length(p);
         float edge = smoothstep(uClear, uClear + 0.5, r);
@@ -128,20 +155,20 @@ const FinalShader = {
         // under a pixel (the sharp middle) all 8 taps would land on the same pixel: one (anti-aliased) tap instead.
         vec2 smear = d * uBlur * uLevel * 0.14 * edge;
         if (length(smear / uTexel) < 0.75) {
-          col = base(vUv);
+          col = base(pUv);
         } else {
           col = vec3(0.0);
           for (int i = 0; i < 8; i++) {
             float t = float(i) / 7.0;
-            col += src(vUv - smear * t);
+            col += src(pUv - smear * t);
           }
           col /= 8.0;
         }
         // Color fringing: red and blue pulled apart toward the edges (plus the grade's fringing, if any)
         vec2 off = d * uFringe * uLevel * edge + caOff;
         if (length(off / uTexel) > 0.5) {
-          col.r = mix(col.r, src(vUv - off).r, 0.6);
-          col.b = mix(col.b, src(vUv + off).b, 0.6);
+          col.r = mix(col.r, src(pUv - off).r, 0.6);
+          col.b = mix(col.b, src(pUv + off).b, 0.6);
         }
         // Neon speed lines
         if (uLines > 0.5) {
@@ -165,10 +192,10 @@ const FinalShader = {
         col *= 1.0 - uSVig * uLevel * smoothstep(0.3, 0.95, r);
         col = max(col, 0.0);
       } else {
-        col = base(vUv);
+        col = base(pUv);
         if (caOn) {
-          col.r = src(vUv - caOff).r;
-          col.b = src(vUv + caOff).b;
+          col.r = src(pUv - caOff).r;
+          col.b = src(pUv + caOff).b;
         }
       }
       if (uGradeOn > 0.5) {
@@ -177,7 +204,7 @@ const FinalShader = {
         col = mix(vec3(l), col, uSat);
         col = (col - 0.5) * uContrast + 0.5;
         col *= 1.0 - uGVig * smoothstep(uVigSize, uVigSize + 0.5, gr);
-        col += (hash(vUv * 1000.0 + fract(uTime)) - 0.5) * uGrain;
+        col += (hash(pUv * 1000.0 + fract(uTime)) - 0.5) * uGrain;
         col = max(col, 0.0);
       }
       gl_FragColor = vec4(col, 1.0);
@@ -194,23 +221,24 @@ const FinalShader = {
 //    the car moved by a fraction of a pixel. Now each bright texel averages an n x n grid of bilinear taps (each tap
 //    averages 2x2 pixels) that covers its whole block: 1 tap on High (unchanged), 2x2 on Medium, 4x4 on Low.
 //    The bright image is small (Medium 366x174 on a phone), so the extra taps cost next to nothing.
+// (W2I: the sizes are those of the parts in use, uBrightSize and uSrc.xy, see REGION_GLSL.)
 function fixBloomInput(bloom: UnrealBloomPass) {
   const m = bloom.materialHighPassFilter;
   m.uniforms.uBrightSize = { value: new THREE.Vector2(1, 1) }; // the bright image's size in texels (set in setSize)
-  m.fragmentShader = m.fragmentShader
-    .replace("varying vec2 vUv;", "varying vec2 vUv;\nuniform vec2 uBrightSize;")
-    .replace(
-      "vec4 texel = texture2D( tDiffuse, vUv );",
-      `vec4 texel = vec4(0.0);
+  m.uniforms.uSrc = { value: new THREE.Vector4(1, 1, 1, 1) }; // the part of the scene image in use
+  m.fragmentShader = patch(
+    patch(m.fragmentShader, "varying vec2 vUv;", `varying vec2 vUv;\nuniform vec2 uBrightSize;\nuniform vec4 uSrc;\n${REGION_GLSL}`),
+    "vec4 texel = texture2D( tDiffuse, vUv );",
+    `vec4 texel = vec4(0.0);
       {
-        vec2 srcSize = vec2(textureSize(tDiffuse, 0));
+        vec2 srcSize = uSrc.xy;
         vec2 n = clamp(ceil(srcSize / uBrightSize * 0.5 - 0.05), 1.0, 4.0); // bilinear taps per axis
         for (int j = 0; j < 4; j++) {
           if (float(j) >= n.y) break;
           for (int i = 0; i < 4; i++) {
             if (float(i) >= n.x) break;
             vec2 o = (vec2(float(i), float(j)) + 0.5) / n - 0.5; // -0.5..0.5 across this bright texel
-            vec4 t = texture2D(tDiffuse, vUv + o / uBrightSize);
+            vec4 t = texture2D(tDiffuse, region(vUv + o / uBrightSize, uSrc));
             if (any(isnan(t.rgb)) || any(isinf(t.rgb))) t.rgb = vec3(0.0);
             t.rgb = min(t.rgb, vec3(64.0));
             texel += t;
@@ -218,8 +246,36 @@ function fixBloomInput(bloom: UnrealBloomPass) {
         }
         texel /= n.x * n.y;
       }`,
-    );
+  );
   m.needsUpdate = true;
+}
+
+// The bloom's other passes read only the part in use of their input images (W2I, REGION_GLSL): the blurs (input:
+// the image one level up for the horizontal blur, the horizontal result for the vertical one, told apart by the blur
+// direction), the mix of the blur levels, and the copy that adds the glow onto the scene image.
+function fixBloomRegions(bloom: UnrealBloomPass) {
+  for (const m of bloom.separableBlurMaterials) {
+    m.uniforms.uMapH = { value: new THREE.Vector4(1, 1, 1, 1) };
+    m.uniforms.uMapV = { value: new THREE.Vector4(1, 1, 1, 1) };
+    let s = patch(m.fragmentShader, "uniform vec2 direction;", `uniform vec2 direction;\nuniform vec4 uMapH;\nuniform vec4 uMapV;\n${REGION_GLSL}`);
+    s = patch(s, /texture2D\( colorTexture, ([^)]*) \)/g, "texture2D( colorTexture, region( $1, direction.x > 0.5 ? uMapH : uMapV ) )");
+    m.fragmentShader = s;
+    m.needsUpdate = true;
+  }
+  const c = bloom.compositeMaterial;
+  let s = patch(c.fragmentShader, "uniform float bloomStrength;", `uniform float bloomStrength;\nuniform vec4 uMap[5];\n${REGION_GLSL}`);
+  for (let i = 0; i < 5; i++) s = patch(s, `texture2D( blurTexture${i + 1}, vUv )`, `texture2D( blurTexture${i + 1}, region( vUv, uMap[${i}] ) )`);
+  c.uniforms.uMap = { value: [0, 1, 2, 3, 4].map(() => new THREE.Vector4(1, 1, 1, 1)) };
+  c.fragmentShader = s;
+  c.needsUpdate = true;
+  const b = bloom.blendMaterial;
+  b.uniforms.uMap = { value: new THREE.Vector4(1, 1, 1, 1) };
+  b.fragmentShader = patch(
+    patch(b.fragmentShader, "uniform float opacity;", `uniform float opacity;\nuniform vec4 uMap;\n${REGION_GLSL}`),
+    "texture2D( tDiffuse, vUv )",
+    "texture2D( tDiffuse, region( vUv, uMap ) )",
+  );
+  b.needsUpdate = true;
 }
 
 // Fewer bloom mips (Low): UnrealBloomPass blurs the bright picture into 5 ever smaller images (mips) and adds them up,
@@ -250,13 +306,14 @@ export interface PostQuality {
 export function createPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
   let width = window.innerWidth;
   let height = window.innerHeight;
-  let ratio = renderer.getPixelRatio();
+  let ratio = renderer.getPixelRatio(); // the render pixel ratio in use (Auto's dynamic resolution lowers it)
+  let topRatio = ratio; // the ratio the images are made for: the level's top ratio (REGION_GLSL)
   // HalfFloat keeps colors above 1.0 (needed for bloom)
   const target = new THREE.WebGLRenderTarget(width * ratio, height * ratio, { type: THREE.HalfFloatType, samples: 4 });
   const composer = new EffectComposer(renderer, target);
-  composer.setSize(width, height);
   const bloom = new UnrealBloomPass(new THREE.Vector2(width, height), 0.9, 0.5, 0.9);
   fixBloomInput(bloom);
+  fixBloomRegions(bloom);
   // The bloom is added onto the scene image: add the color only and keep the image's alpha, which marks the car
   // outline pixels for the final pass (FXAA leaves them alone)
   const bm = bloom.blendMaterial;
@@ -266,12 +323,15 @@ export function createPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   bm.blendDst = THREE.OneFactor;
   bm.blendSrcAlpha = THREE.ZeroFactor;
   bm.blendDstAlpha = THREE.OneFactor;
-  // Half-resolution bloom (Medium): the composer hands every pass the full size; the bloom takes a fraction of it
+  // Half-resolution bloom (Medium): the composer hands every pass the full size; the bloom takes a fraction of it.
+  // All five blur levels are sized even when Low uses three, so going back to five never finds one with an old size.
   let bloomScale = 1;
   const bloomSetSize = bloom.setSize.bind(bloom);
   bloom.setSize = (w: number, h: number) => {
+    const n = bloom.nMips;
+    bloom.nMips = 5;
     bloomSetSize(Math.max(2, Math.round(w * bloomScale)), Math.max(2, Math.round(h * bloomScale)));
-    bloom.materialHighPassFilter.uniforms.uBrightSize.value.set(bloom.renderTargetBright.width, bloom.renderTargetBright.height);
+    bloom.nMips = n;
   };
   const finalPass = new ShaderPass(FinalShader);
   finalPass.needsSwap = false; // always the last pass, drawn to the screen: the second buffer is never needed
@@ -286,12 +346,83 @@ export function createPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   // No color conversion: the grade works in screen colors
   const raw = (c: THREE.Color, hex: number) => c.setHex(hex, THREE.LinearSRGBColorSpace);
 
-  function resize() {
-    composer.setPixelRatio(ratio); // also resizes every pass
-    composer.setSize(width, height);
-    u.uTexel.value.set(1 / Math.max(1, Math.floor(width * ratio)), 1 / Math.max(1, Math.floor(height * ratio)));
+  // Make every image for the top ratio: only when the window size, the level's top ratio or the bloom size changes,
+  // never on Auto's resolution steps. One resize of every pass (composer.setPixelRatio would resize them all once at
+  // the old size and setSize again at the new one).
+  const comp = composer as unknown as { _pixelRatio: number };
+  function allocate() {
+    comp._pixelRatio = topRatio;
+    composer.setSize(width, height); // resizes the two scene images and every pass (bloom: see bloom.setSize)
   }
-  resize();
+
+  // The part of each image the passes use at the current ratio: the sizes each image had before W2I made them fixed
+  // (same rounding), drawn at the bottom-left, and the matching shader uniforms (REGION_GLSL).
+  const part = (t: THREE.WebGLRenderTarget, w: number, h: number) => {
+    t.viewport.set(0, 0, w, h);
+    t.scissor.set(0, 0, w, h);
+    t.scissorTest = w < Math.floor(t.width) || h < Math.floor(t.height); // also keeps clears inside the part
+  };
+  // WebGL makes an image of width * ratio pixels as floor(width * ratio)
+  const map = (m: THREE.Vector4, t: THREE.WebGLRenderTarget, w: number, h: number) => m.set(w, h, Math.floor(t.width), Math.floor(t.height));
+  const blurs = bloom.separableBlurMaterials;
+  const compositeMaps = bloom.compositeMaterial.uniforms.uMap.value as THREE.Vector4[];
+  let outW = 1; // the picture's size in pixels at the current ratio
+  let outH = 1;
+  function applyParts() {
+    const sw = Math.max(1, Math.floor(width * ratio));
+    const sh = Math.max(1, Math.floor(height * ratio));
+    outW = sw;
+    outH = sh;
+    part(composer.renderTarget1, sw, sh);
+    part(composer.renderTarget2, sw, sh);
+    map(u.uSrc.value, composer.renderTarget1, sw, sh); // both scene images have the same size
+    bloom.materialHighPassFilter.uniforms.uSrc.value.copy(u.uSrc.value);
+    u.uTexel.value.set(1 / sw, 1 / sh);
+    if (bloomScale > 0) {
+      // as UnrealBloomPass.setSize, given round(size * bloomScale): the bright image at half that, each level half again
+      let rx = Math.round(Math.max(2, Math.round(width * ratio * bloomScale)) / 2);
+      let ry = Math.round(Math.max(2, Math.round(height * ratio * bloomScale)) / 2);
+      part(bloom.renderTargetBright, rx, ry);
+      bloom.materialHighPassFilter.uniforms.uBrightSize.value.set(rx, ry);
+      let prev = bloom.renderTargetBright;
+      let px = rx;
+      let py = ry;
+      for (let i = 0; i < 5; i++) {
+        const th = bloom.renderTargetsHorizontal[i];
+        const tv = bloom.renderTargetsVertical[i];
+        part(th, rx, ry);
+        part(tv, rx, ry);
+        const bu = blurs[i].uniforms;
+        bu.invSize.value.set(1 / rx, 1 / ry);
+        map(bu.uMapH.value, prev, px, py);
+        map(bu.uMapV.value, th, rx, ry);
+        map(compositeMaps[i], tv, rx, ry);
+        if (i === 0) map(bloom.blendMaterial.uniforms.uMap.value, th, rx, ry);
+        prev = tv;
+        px = rx;
+        py = ry;
+        rx = Math.round(rx / 2);
+        ry = Math.round(ry / 2);
+      }
+    }
+    applyOutput();
+  }
+
+  // The canvas is made for the top ratio too (main.ts). The final pass draws the picture into its top-left part, plus
+  // one more column on the right and row below that repeat the edge pixels: the page shows exactly the picture's part,
+  // stretched to the window, and the browser's smooth scaling reads up to half a pixel past its edge (before, that was
+  // the canvas edge, which repeats itself the same way).
+  function applyOutput() {
+    const cw = renderer.domElement.width;
+    const ch = renderer.domElement.height;
+    const gx = outW < cw ? 1 : 0;
+    const gy = outH < ch ? 1 : 0;
+    const pr = renderer.getPixelRatio(); // setViewport takes css pixels
+    renderer.setViewport(0, (ch - outH - gy) / pr, (outW + gx) / pr, (outH + gy) / pr);
+    u.uOut.value.set((outW + gx) / outW, (outH + gy) / outH, 0, -gy / outH);
+  }
+  allocate();
+  applyParts();
 
   return {
     // Always on (the anti-aliasing lives here). Kept so main.ts can still ask.
@@ -333,10 +464,11 @@ export function createPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
       u.uFxaa.value = q.fxaa ? 1 : 0;
       if (q.bloomScale !== bloomScale || q.bloomMips !== mips) {
         bloomScale = q.bloomScale;
-        // back to 5 mips: set the count first so resize() sizes the skipped ones again too
         mips = q.bloomMips;
-        bloom.nMips = 5;
-        if (bloomScale > 0) resize();
+        if (bloomScale > 0) {
+          allocate(); // the bloom's images get their new size (the scene images keep theirs)
+          applyParts();
+        }
         applyMips(bloom, mips);
       }
       bloom.enabled = bloomWanted && bloomScale > 0;
@@ -359,12 +491,24 @@ export function createPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
       u.uFringe.value = sp.fringe;
       u.uSVig.value = sp.vignette;
     },
-    // Size in CSS pixels plus the render pixel ratio (the renderer's own ratio, see main.ts applyRenderSize)
-    setSize(w: number, h: number, pixelRatio = renderer.getPixelRatio()) {
+    // Size in CSS pixels, the render pixel ratio in use and the level's top ratio (the renderer's own ratio: the canvas
+    // is made for it, see main.ts applyRenderSize). Only a new size or top ratio makes new images; a new render ratio
+    // (Auto's dynamic resolution) only moves the parts in use.
+    setSize(w: number, h: number, pixelRatio: number, top = pixelRatio) {
+      const remake = w !== width || h !== height || top !== topRatio;
       width = w;
       height = h;
       ratio = pixelRatio;
-      resize();
+      topRatio = top;
+      if (remake) allocate();
+      applyParts();
+    },
+    // The picture's size in pixels at the current render ratio (the canvas itself is made for the top ratio)
+    get pictureWidth() {
+      return outW;
+    },
+    get pictureHeight() {
+      return outH;
     },
     render(time: number) {
       u.uTime.value = time;

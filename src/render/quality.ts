@@ -199,13 +199,25 @@ export function isFrameCapDefault() {
   return saved.cap === null;
 }
 
+// The active level's highest render pixel ratio on this screen: the canvas and the post images are made this size,
+// and Auto's dynamic resolution draws into a part of them (W2I, postFx.ts)
+export function getTopRatio(dpr: number): number {
+  return Math.min(dpr, getLevelSpec().maxRatio);
+}
+
 // Render pixel ratio for a screen with this devicePixelRatio
 export function getRenderRatio(dpr: number): number {
   const spec = getLevelSpec();
-  const top = Math.min(dpr, spec.maxRatio);
+  const top = getTopRatio(dpr);
   if (saved.choice !== "auto") return top;
   const floor = Math.min(spec.minRatio, top);
   return Math.max(floor, Math.round(top * ratioScale * 100) / 100);
+}
+
+// Dev only (measurement scripts, W2I): set Auto's resolution scale as if it had stepped there
+export function devSetRatioScale(s: number) {
+  ratioScale = s;
+  resetDynamic(); // and wait the settle time, so Auto doesn't move it again during the test
 }
 
 // For the ?perf readout
