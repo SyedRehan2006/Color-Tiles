@@ -308,11 +308,17 @@ What the game file is: 5.2 MB unpacked, of which **4.1 MB is the Rapier physics 
 WASM inside the JS). Three.js + the game itself are only 1.1 MB (289 KB gzip). Gzip: the inline physics is 1.60 MB,
 the same WASM as its own file 1.18 MB (brotli 0.85 MB).
 
-The order today: HTML -> game file (everything in one) -> it starts the SDK download and the physics start-up ->
+The order before W2H: HTML -> game file (everything in one) -> it starts the SDK download and the physics start-up ->
 **waits for both** (SDK up to 3 s) -> builds the scene, cars, platform -> compiles the hidden effects' shaders ->
 first frame (compiles the visible shaders) -> loading text off, SDK `loadingStop`.
 
-Possible improvements (not built yet):
+**The order today (since W2H, see "Built in W2H" below):** HTML -> game file, physics .wasm and (only on CrazyGames and
+localhost) the SDK script all download at once -> the game file starts the SDK and the physics -> **waits for the
+physics only** -> builds the scene, cars, platform -> compiles the shaders (in parallel where the browser can) while
+the SDK finishes (up to 3 s from the start, as before) -> first frame -> loading text off, SDK `loadingStop`. On
+other sites (GitHub Pages) the SDK is not loaded at all and nothing waits for it.
+
+The four improvements below were built in W2H:
 1. **Physics as its own .wasm file** (`@dimforge/rapier3d` instead of `-compat`, or load the compat WASM from a file):
    about 0.4 MB less to download (gzip), compiled while it downloads, cached separately from game updates.
 2. **Start the SDK and physics downloads with the page** (`<link rel="preload">` / the SDK script tag in the HTML of the
@@ -321,6 +327,119 @@ Possible improvements (not built yet):
    first frame. Saves up to the SDK's load time (0.3-1.3 s measured).
 4. **Compile the scene's shaders in parallel** (`renderer.compileAsync`, the browser's parallel shader compile) so the
    first picture comes sooner.
+
+## Built in W2H (2026-12-12): faster loading
+
+Spec: `docs/release/impl/W2H_faster-loading.md`. Same Rapier version (0.21.0), same physics, same looks, same loading
+order on screen (LOADING text, then the menu).
+
+1. **Physics as its own .wasm file** (`rapierWasmFile` in `vite.config.ts`, no new packages). The `-compat` package
+   ships its WASM twice: as base64 inside `rapier.mjs` (what `init()` used) and as `rapier_wasm3d_bg.wasm`. A small
+   Vite plugin swaps the base64 for a URL to that file (`?url` import: hashed name, relative in the CrazyGames build);
+   Rapier's own loader then fetches it with `WebAssembly.instantiateStreaming` (compiled while it downloads). The
+   plugin checks on every build and dev start that the file is byte-identical to the inlined copy and stops the build
+   if Rapier's code changes shape. Chosen over `@dimforge/rapier3d` (non-compat): that one needs two new Vite plugins
+   (WASM + top-level await) and has a different start-up API, and its WASM build is a separate artifact, so "same
+   physics" could not be shown by a byte compare. Rapier is no longer pre-bundled on the dev server (`optimizeDeps.
+   exclude`), so dev loads the same file the same way.
+2. **Downloads start with the page** (`earlyDownloads` in `vite.config.ts`, builds only): `index.html` preloads the
+   .wasm (`<link rel="preload" as="fetch" crossorigin>`, the same request Rapier makes, so it downloads once). The SDK
+   script is preloaded by a tiny inline script that runs the same decision the game uses (below), so it is only
+   fetched where the game will load it.
+   **Where the SDK is loaded** (one function, `wantsCrazyGamesSdk` in `src/platform/sdkConfig.ts`, used by
+   `initPlatform()` and copied as text into the inline script): release build only on `crazygames.com` and its
+   subdomains (the game runs from `<game>.game-files.crazygames.com`; CrazyGames' own sitelock check is
+   `hostname === "crazygames.com" || hostname.endsWith(".crazygames.com")`, docs.crazygames.com/resources/html5/sitelock),
+   CrazyGames' other domains to be safe (`crazygames.<tld>`, `crazygames.com.br`-style, `1001juegos.com`), and
+   `localhost` / `127.0.0.1` / `?useLocalSdk=true` (the SDK's local mode, docs.crazygames.com/sdk/intro). `?sdk=crazygames`
+   forces it in any build (dev testing). Everywhere else (GitHub Pages) the SDK is not loaded and the game is on "none"
+   at once: before, the SDK loaded there, only said "disabled" after 7 s, and every load waited the full 3 s for it
+   (seen on the Nothing 2a: "SDK" 3.0 s after physics on both loads).
+3. **The world doesn't wait for the SDK** (`main.ts`): only physics is awaited before the build; the first frame (and
+   the menu) waits for the SDK with the same 3 s limit counted from the start, so `loadingStart` is as early as before,
+   `loadingStop` still comes with the first picture and no SDK call happens before it is ready. `initTestFullscreen()`
+   moved after that wait (it needs to know the backend).
+4. **Shaders in parallel** (`compileForFirstFrame` in `main.ts`, start-up only): where the browser has
+   `KHR_parallel_shader_compile` (e.g. Chrome/Edge on a real GPU), `renderer.compileAsync` starts every
+   shader the first picture needs plus warmUp's hidden parts (the wheel blur discs etc.) at once, while the SDK
+   finishes; the first frame finds them ready. One object per kind of shader (same materials, same kind of object),
+   because each compile call also gathers the scene's lights. Without the extension (Firefox, software rendering) it
+   is warmUp as before (compileAsync could not check without blocking, and three.js warns). Level changes still use
+   the old synchronous `warmUp()`. Checked: every hidden part has its shader before the first frame on both paths, so
+   the W2F round-start hitch stays fixed.
+
+### W2H measurements
+
+Release build (`build:crazygames`) served by a local gzip server (gzip for js/wasm/html like GitHub Pages and CDNs, ETag
++ no-cache like `vite preview`, whose built-in compression skips .wasm), headless Chrome, the loading script
+(`load.mjs`), **medians of 3** (base: 6), ms since the page opened. "First picture" = `boot:frame`. Each fix was built
+and measured on top of the previous ones. CrazyGames-like = served on localhost, so the SDK loads (local mode).
+
+Downloads (gzip -9 / brotli; the server above used gzip -6):
+
+| File | Before | After |
+|---|---|---|
+| Game file (`main-*.js`) | 5105 KB raw, **1847 KB gzip**, 1367 KB br | 1092 KB raw, **281 KB gzip**, 229 KB br |
+| Physics (`rapier_wasm3d_bg-*.wasm`) | (inside the game file) | 3010 KB raw, **1148 KB gzip**, 832 KB br |
+| Total first download | **1848 KB gzip** / 1367 KB br | **1431 KB gzip** / 1062 KB br |
+
+First picture per fix (SwiftShader, CrazyGames-like):
+
+| Build | No throttle (cold) | Revisit (cached), after script | 4G 9 Mbps/60 ms + CPU 4x | Slow 4G 1.6 Mbps/150 ms + CPU 4x |
+|---|---|---|---|---|
+| Before | 1539 | 715 | 4805 | 12713 |
+| 1. wasm file | 1300 | 1173 | 3172 | 9725 |
+| 2. + preloads | 1498 | 591 | 3204 | 9416 |
+| 3. + no SDK wait for the world | 1686 | 482 | 3276 | 9356 |
+| 4. + parallel shaders (= 3 here: no extension in SwiftShader) | 1788 | 621 | 3179 | 9522 |
+| Final (+ hostname rule) | 1670 | 458 | 3269 | 9715 |
+
+Stages, final vs before (SwiftShader, CrazyGames-like, medians):
+
+| Stage | No throttle before -> after | 4G + CPU 4x before -> after | Slow 4G + CPU 4x before -> after |
+|---|---|---|---|
+| Game file running | 206 -> 75 | 1987 -> 763 | 9885 -> 3398 |
+| Physics ready | 281 -> 118 | 2323 -> 1570 | 10312 -> 7795 |
+| SDK ready | 501 -> 663 | 2579 -> 1149 | 10756 -> 3739 |
+| World built + shaders compiled | 708 -> 641 | 3545 -> 2404 | 11494 -> 8513 |
+| First picture | 1539 -> 1670 | 4805 -> 3269 | 12713 -> 9715 |
+
+GitHub Pages-like (same builds served on 127.0.0.2, which is not a CrazyGames/localhost address: before, the SDK loaded
+and timed out after 3 s; after, it is not requested at all):
+
+| | No throttle | Revisit, after script | 4G + CPU 4x | Slow 4G + CPU 4x |
+|---|---|---|---|---|
+| Before | 4190 | 3329 | 7448 | 15141 |
+| After | 1477 | 481 | 3122 | 9301 |
+
+Real GPU (headless Chrome on the dev laptop's RTX 4060 via D3D11, which has `KHR_parallel_shader_compile`; this is
+where fix 4 runs), CrazyGames-like:
+
+| Build | No throttle | Revisit, after script | 4G + CPU 4x | Slow 4G + CPU 4x |
+|---|---|---|---|---|
+| Before | 1967 | 588 | 4861 | 12983 |
+| Fixes 1-3 | 1891 | 341 | 3664 | 9965 |
+| Fixes 1-4 | 1435 | 303 | 3657 | 9671 |
+| Final | 1558 | 316 | 3488 | 9803 |
+
+What this shows:
+- Throttled cases (what phones see): first picture 1.5 s (4G) to 3 s (slow 4G) sooner, from the smaller download and the
+  parallel downloads. GitHub Pages: 2.7-5.8 s sooner (the 3 s SDK wait is gone).
+- Fix 3 changes nothing measurable locally: with the preload the SDK is ready before the physics anyway, and in local
+  mode `SDK.init()` is quick. It is for the real CrazyGames site, where the SDK talks to CrazyGames' servers before it
+  is ready; there it no longer holds the world build back.
+- No throttle on SwiftShader (fast desktop, software rendering) is the one case that is not faster: 1.54 -> ~1.67 s
+  (7-run check: 1535 vs 1745 before the hostname rule). The SDK's own start-up work now runs on the main thread at the
+  same time as the world build instead of before it (measured with extra marks: the build took 0.45-0.6 s instead of
+  0.2 s while the SDK started). On the real GPU the same case is faster (1.97 -> 1.44-1.56 s), and on Pages-like 4.2 ->
+  1.5 s.
+- Fix 4 on the real GPU: shaders compile in ~0.27 s in the background; first picture 1.89 -> 1.44 s (no throttle).
+- Physics identical: seeded, stepped dev run (fake clock, seeded `Math.random`, reseeded at Play, bots only, 1410 ticks
+  after Play), all 8 cars' position/yaw/lives and the round state: 3 runs before and 3 after, all the same hash
+  (`778f011233`). Also with keyboard driving, fix 1 alone gives exactly the same 8 cars as before. (With keys the run
+  also starts the audio, which draws from `Math.random` at moments that depend on real time, so those runs are not
+  repeatable even before W2H; and fixes 3-4 move one async step in the start-up, which shifts which random numbers
+  the bots get, not the physics.)
 
 ## Plan shape
 

@@ -71,13 +71,13 @@ let appState: AppState = "loading";
 void initPlatform(); // CrazyGames SDK or none (src/platform/platform.ts), loads alongside Rapier
 sdkLoadingStart(); // the platform SDK's loadingStart() (sent once the SDK is ready)
 
-// Rapier is WebAssembly: it must finish loading before we use it. The SDK gets up to 3 s more, so it is
-// ready while we load (CrazyGames measures the loading); if it is slower, the game starts without it.
-await Promise.all([
-  RAPIER.init().then(() => performance.mark("boot:physics")),
-  portal.whenReady(3000).then(() => performance.mark("boot:sdk")),
-]);
-initTestFullscreen(); // phone tests on the GitHub copy only; never on CrazyGames (src/ui/testFullscreen.ts)
+// Rapier is WebAssembly (its own .wasm file, see vite.config.ts): it must finish loading before we build the world.
+// The SDK gets up to 3 s from now (CrazyGames measures the loading), but the world doesn't wait for it: only the
+// first frame does (end of the start-up below), so the SDK loads while the scene is built. If it is slower than
+// 3 s, the game starts without it.
+const sdkWait = portal.whenReady(3000).then(() => performance.mark("boot:sdk"));
+await RAPIER.init();
+performance.mark("boot:physics");
 
 // Renderer: creates the <canvas> and draws to it.
 // No canvas anti-aliasing: it can't be changed later, and the post chain does it per graphics level instead
@@ -922,7 +922,7 @@ window.addEventListener("resize", applyRenderSize);
 
 // Graphics level (src/render/quality.ts) -> car effects, post chain (anti-aliasing, bloom), shadows, the look and
 // the resolution. Runs at startup and whenever the level changes (the pause menu, or Auto stepping).
-function applyQuality() {
+function applyQuality(boot = false) {
   const spec = getLevelSpec();
   carFx.setQuality(spec.fx); // before applyLook: it gates the tire effects
   postFx.setQuality(spec);
@@ -930,7 +930,7 @@ function applyQuality() {
   applyShadowQuality(spec);
   applyLook();
   applyRenderSize();
-  warmUp();
+  if (!boot) warmUp(); // at start-up compileForFirstFrame() does this (and more) without blocking
 }
 
 // Compile the hidden parts of the scene now and upload their textures. A part that starts hidden was compiled the
@@ -941,19 +941,64 @@ function applyQuality() {
 // Runs during loading and after every level change (which happens outside rounds and recompiles the lit materials).
 // Unity comparison: like warming up a ShaderVariantCollection during the loading screen.
 function warmUp() {
+  const warm = hiddenParts();
+  // The scene is drawn into the post chain's image, not the screen, and that changes the shader (no color conversion
+  // in it): compile against an image of the same kind, or the wrong version would be built
+  const prevTarget = renderer.getRenderTarget();
+  renderer.setRenderTarget(warmTarget);
+  for (const o of warm) renderer.compile(o, camera, scene); // with the scene's lights and fog, as it will be drawn
+  renderer.setRenderTarget(prevTarget);
+  uploadTextures(warm);
+}
+// warmUp's list: the single hidden objects inside visible ones
+function hiddenParts() {
   const warm: THREE.Object3D[] = [];
   scene.traverseVisible((o) => {
     for (const c of o.children) {
       if (!c.visible && ((c as THREE.Mesh).isMesh || (c as THREE.Points).isPoints || (c as THREE.Line).isLine)) warm.push(c);
     }
   });
-  const textures = new Set<THREE.Texture>();
-  // The scene is drawn into the post chain's image, not the screen, and that changes the shader (no color conversion
-  // in it): compile against an image of the same kind, or the wrong version would be built
+  return warm;
+}
+// Start-up only (W2H): warmUp's hidden parts plus everything the first picture draws, compiled side by side instead
+// of one by one. compileAsync starts all the shaders at once and then only asks whether they are done (the browser's
+// KHR_parallel_shader_compile), so they compile in parallel while the SDK loads, and the first frame finds them ready.
+// Same rule as warmUp: hidden whole groups (other themes' and modes' scenery) are left alone. Browsers without the
+// extension (Firefox, software rendering) can't check without waiting, so there it is warmUp as before and the
+// first frame compiles the rest.
+async function compileForFirstFrame() {
+  if (!renderer.extensions.has("KHR_parallel_shader_compile")) {
+    warmUp();
+    return;
+  }
+  const warm = hiddenParts();
+  const parts: THREE.Object3D[] = [...warm];
+  // One object per kind of shader is enough (each compile call also gathers the scene's lights, ~1 ms on a slow
+  // phone): the same materials on the same kind of object. Anything this misses compiles in the first frame, as before.
+  const kinds = new Set<string>();
+  scene.traverseVisible((o) => {
+    const d = o as THREE.Mesh & THREE.InstancedMesh & THREE.SkinnedMesh & THREE.Points & THREE.Line & THREE.Sprite;
+    if (!(d.isMesh || d.isPoints || d.isLine || d.isSprite) || !d.material) return;
+    const g = d.geometry as THREE.BufferGeometry | undefined;
+    const mats = Array.isArray(d.material) ? d.material : [d.material];
+    const kind = `${mats.map((m) => m.uuid).join(",")}|${d.type}|${!!d.isInstancedMesh}|${!!d.instanceColor}|${!!d.isSkinnedMesh}|` +
+      `${d.receiveShadow}|${g ? Object.keys(g.morphAttributes).join(",") : ""}|${g?.attributes.color?.itemSize ?? 0}|${!!g?.attributes.tangent}`;
+    if (kinds.has(kind)) return;
+    kinds.add(kind);
+    parts.push(o);
+  });
   const prevTarget = renderer.getRenderTarget();
-  renderer.setRenderTarget(warmTarget);
-  for (const o of warm) {
-    renderer.compile(o, camera, scene); // with the scene's lights and fog, as it will be drawn
+  renderer.setRenderTarget(warmTarget); // as warmUp: the post chain's kind of image
+  // Each compile starts here (synchronously, with the target above); the promises only wait for the results
+  const done = parts.map((o) => renderer.compileAsync(o, camera, scene));
+  renderer.setRenderTarget(prevTarget);
+  uploadTextures(warm);
+  await Promise.all(done);
+}
+// Upload these objects' textures now (three.js skips the ones already uploaded)
+function uploadTextures(objects: THREE.Object3D[]) {
+  const textures = new Set<THREE.Texture>();
+  for (const o of objects) {
     const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
     for (const mat of Array.isArray(m) ? m : m ? [m] : []) {
       const values: unknown[] = Object.values(mat);
@@ -967,12 +1012,17 @@ function warmUp() {
       }
     }
   }
-  renderer.setRenderTarget(prevTarget);
 }
 const warmTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
-onQualityChange(applyQuality);
-applyQuality();
-performance.mark("boot:world"); // scene, cars, platform built; hidden effects' shaders compiled (warmUp)
+onQualityChange(() => applyQuality());
+applyQuality(true);
+// The shaders compile while the SDK finishes loading. The first frame (and the menu) waits for both, so loadingStop
+// and the menu come with the SDK ready, as before.
+await Promise.all([
+  compileForFirstFrame().then(() => performance.mark("boot:world")), // scene, cars, platform built; shaders compiled
+  sdkWait,
+]);
+initTestFullscreen(); // phone tests on the GitHub copy only; never on CrazyGames (src/ui/testFullscreen.ts)
 const perf = PERF ? new PerfOverlay(renderer) : null; // ?perf: the readout and match report (every build)
 
 // Game loop with a fixed physics timestep (like FixedUpdate + Update)

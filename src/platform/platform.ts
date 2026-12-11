@@ -17,6 +17,7 @@ import { getDeviceType, setDeviceType, type DeviceType } from "./device";
 import { NoneBackend } from "./none";
 import { startCrazyGames } from "./crazygames";
 import { RELEASE } from "../build";
+import { wantsCrazyGamesSdk } from "./sdkConfig";
 
 export type AdType = "midgame" | "rewarded";
 
@@ -377,13 +378,15 @@ export const platform = new Platform();
 
 /**
  * Pick the backend, once at startup. Doesn't block loading: the game runs on "none" until the SDK is ready.
- * Release build: tries CrazyGames (falls back to "none" on adblock, offline, timeout or a non-CrazyGames site).
+ * Whether the SDK is loaded at all is decided from the address, in one place: wantsCrazyGamesSdk() (sdkConfig.ts).
+ * Release build: on CrazyGames' domains and localhost it tries CrazyGames (falls back to "none" on adblock, offline
+ * or timeout); anywhere else (GitHub Pages) it doesn't load the SDK and is "none" at once (W2H: the SDK there only
+ * says "disabled" after 7 s, and loading waited 3 s for it).
  * Dev server and the normal build: "none", unless the URL has ?sdk=crazygames (localhost: the SDK's local mode,
  * with fake ads and a demo user).
  */
 export async function initPlatform() {
-  const wantSdk = RELEASE || new URLSearchParams(location.search).get("sdk") === "crazygames";
-  if (wantSdk) {
+  if (wantsCrazyGamesSdk(RELEASE, location.hostname, location.search)) {
     const backend = await startCrazyGames(log);
     if (backend) platform.use(backend);
     else log("CrazyGames SDK not available: staying on none");

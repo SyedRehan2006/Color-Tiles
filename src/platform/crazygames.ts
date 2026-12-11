@@ -2,15 +2,16 @@
 // startCrazyGames() loads the SDK script, runs SDK.init() and reads SDK.environment:
 //   local       localhost / 127.0.0.1: the SDK fakes ads (an overlay text) and returns a demo user
 //   crazygames  on CrazyGames: the real thing
-//   disabled    any other site (GitHub Pages): every SDK call would throw, so we don't use it
+//   disabled    any other site: every SDK call would throw, so we do not use it. (Since W2H the SDK is not even
+//               loaded there: wantsCrazyGamesSdk() in sdkConfig.ts decides from the address, e.g. GitHub Pages.)
 // On "disabled" or any failure (adblock, offline, timeout) it returns null and the game stays on "none".
 // Every SDK call is wrapped in try/catch: a portal hiccup must never stop the game.
 import type { CgSdk, CgUser } from "./crazygames-sdk";
 import type { AdCallbacks, AdType, BackendUser, PlatformBackend, PlatformStorage } from "./platform";
 import type { DeviceType } from "./device";
 import { localStore } from "./none";
+import { CRAZYGAMES_SDK_URL as SDK_URL } from "./sdkConfig"; // the release build's index.html preloads it (vite.config.ts)
 
-const SDK_URL = "https://sdk.crazygames.com/crazygames-sdk-v3.js";
 const LOAD_TIMEOUT = 8000; // ms for the script to download
 const INIT_TIMEOUT = 10000; // ms for SDK.init(); on other sites it waits 7 s before it says "disabled"
 
