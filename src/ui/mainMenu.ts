@@ -19,6 +19,14 @@ import { UI_ICON, h, uiIconButton } from "./theme";
 const STYLE = `
 .mm { z-index: 4; display: none; }
 .mm.show { display: block; }
+/* P6: on Play the menu slides out (title and top row up, the Play column left, the hint fades) while the camera
+   swoops into the match. Coming back, it is simply there. */
+.mm-title, .mm-tr, .mm-left, .mm-hint { transition: transform .38s cubic-bezier(.5,0,.9,.4), opacity .38s ease-in; }
+.mm.leaving { pointer-events: none; }
+.mm.leaving .ui-in * { pointer-events: none !important; }
+.mm.leaving .mm-title, .mm.leaving .mm-tr { transform: translateY(-160%); opacity: 0; }
+.mm.leaving .mm-left { transform: translateX(-130%); opacity: 0; }
+.mm.leaving .mm-hint { opacity: 0; }
 .mm-title { left: 5cqh; top: 5cqh; }
 .mm-title small { display: block; margin-top: 1.6cqh; font-size: max(12px, 2.6cqh); letter-spacing: .35em; }
 .mm-tr { right: 4cqh; top: 4cqh; display: flex; gap: max(8px, 1.6cqh); align-items: center; }
@@ -90,6 +98,7 @@ export class MainMenu {
   private cb: MainMenuCallbacks;
   private settings: SettingsScreen;
   private howTo: HowToPlay;
+  private leaveTimer = 0;
 
   constructor(current: GameMode, cb: MainMenuCallbacks, settings: SettingsScreen, howTo: HowToPlay) {
     this.cb = cb;
@@ -196,11 +205,20 @@ export class MainMenu {
   }
 
   show() {
+    clearTimeout(this.leaveTimer);
+    this.root.classList.remove("leaving");
     this.root.classList.add("show");
   }
 
-  hide() {
-    this.root.classList.remove("show");
+  /** slide: slide out (Play, P6) instead of vanishing at once */
+  hide(slide = false) {
+    clearTimeout(this.leaveTimer);
+    if (slide && this.root.classList.contains("show")) {
+      this.root.classList.add("leaving");
+      this.leaveTimer = window.setTimeout(() => this.root.classList.remove("show", "leaving"), 420);
+    } else {
+      this.root.classList.remove("show", "leaving");
+    }
     releaseFocus(this.root);
     this.settings.dismiss();
     this.howTo.dismiss();
