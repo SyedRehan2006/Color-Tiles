@@ -68,6 +68,7 @@ export class CarController {
   drifting = false;
   slip = 0; // sideways speed before grip acts on it, m/s (for the tire effects)
   hardBraking = false; // braking from a fast speed (for the tire effects)
+  jumpCount = 0; // jumps this car has made since it was built (only counted: read by the match stats, src/game/matchStats.ts)
   topBoost = 1; // multiplier on the top speed the car eases back to (a cyberpunk 7 boost raises it for a moment)
   // What the car is doing, for the car effects (carFx.ts: wheels, body lean, brake lights). Set every tick by
   // update(); read them, don't write them. With multiplayer, other players' cars get these from the server.
@@ -257,6 +258,7 @@ export class CarController {
       vy = p.jumpVelocity;
       this.jumpBuffered = 0;
       this.coyote = 0;
+      this.jumpCount++;
     }
 
     // Put it back together

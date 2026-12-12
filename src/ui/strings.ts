@@ -100,7 +100,73 @@ export const STRINGS = {
   // Portrait note
   rotate: "Rotate your phone",
   rotateSub: "Neo-Rider plays in landscape",
+
+  // In-game HUD (P5b)
+  getTo: "GET TO",
+  nextRoundIn: "NEXT ROUND IN",
+  getReady: "GET READY",
+  round: "ROUND",
+  ringFalls: "OUTER RING FALLS AFTER THIS ROUND",
+  carsLeft: "CARS LEFT",
+  spectating: "SPECTATING",
+  respawnIn: "RESPAWN IN",
+  respawnNextRound: "RESPAWNING NEXT ROUND",
+  livesLeft: "LIVES LEFT",
+  lifeLeft: "LIFE LEFT",
+  noticeDrain: "HEART DRAIN - EVERYONE LOSES A LIFE",
+  noticeSudden: "SUDDEN DEATH - NO MORE RESPAWNS",
+  noticeOvertime: "OVERTIME - THE TIMER KEEPS SHRINKING",
+  noticeFewer: "FEWER SAFE TILES!",
+  soundTip: "Sound on/off (M)",
+
+  // Eliminated card (P5b)
+  youPlaced: "YOU PLACED",
+  ofCars: "OF", // "5TH OF 8"
+  spectate: "SPECTATE",
+  playAgain: "PLAY AGAIN",
+
+  // Results screen (P5b)
+  victory: "VICTORY!",
+  place: "PLACE", // "4TH PLACE"
+  gameOver: "GAME OVER",
+  lastCarStanding: "LAST CAR STANDING",
+  roundsWord: "ROUNDS",
+  roundWord: "ROUND",
+  outInRound: "OUT IN ROUND",
+  wins: "WINS",
+  colPlayer: "PLAYER",
+  colRounds: "ROUNDS",
+  colLives: "LIVES",
+  colResult: "RESULT",
+  winner: "WINNER",
+  outR: "OUT R", // "OUT R7"
+  tagBot: "BOT",
+  tagYou: "YOU",
+  statRounds: "ROUNDS",
+  statCloseCalls: "CLOSE CALLS",
+  statJumps: "JUMPS",
+  statFalls: "FALLS",
+  newBest: "NEW BEST",
+  menu: "MENU",
+
+  // Main menu "Your stats" card (P5b)
+  yourStats: "YOUR STATS",
+  statWins: "WINS",
+  statPlayed: "PLAYED",
+  statBestPlace: "BEST",
+  statMostRounds: "ROUNDS",
+  statStreak: "STREAK",
 } as const;
+
+/** Bot names, one per bot seat (index 0 = the first bot). Names, so not translated. */
+export const BOT_NAMES = ["Nova", "Drift", "Bolt", "Comet", "Pixel", "Turbo", "Blaze", "Zappy", "Orbit", "Dash", "Echo", "Flux", "Jinx", "Rocket", "Volt"];
+
+/** "1ST", "2ND", "3RD", "4TH" ... (English only, like the rest of this table) */
+export function ordinalUpper(n: number): string {
+  const v = n % 100;
+  const s = v >= 11 && v <= 13 ? "TH" : (["TH", "ST", "ND", "RD"][n % 10] ?? "TH");
+  return `${n}${s}`;
+}
 
 export type StringKey = keyof typeof STRINGS;
 

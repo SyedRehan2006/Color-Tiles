@@ -24,7 +24,7 @@ export const TOUCH_PARAMS = {
   stickRange: 46, // px the knob travels for full steer
   hitPad: 1.28, // touch circle diameter = drawn diameter x this (about 28% bigger)
   sizes: { small: 0.85, medium: 1, large: 1.15 },
-  topReserve: 150, // px kept free at the top right (round, lives, cars left, pause and sound buttons)
+  topReserve: 150, // px kept free at the top (hearts, colour call, cars left, pause and sound buttons: src/ui/hud.ts)
   vibrateMs: 12,
 };
 
@@ -84,8 +84,6 @@ html[data-ui-style="juicy"] .ti-root .hint { background: #fff; color: #1a0f3a; b
 /* While the controls are up: no browser gestures (pinch/double-tap zoom, scroll, pull-to-refresh, long-press
    menus, text selection). Panels that scroll are their own scroll container, so they still scroll. */
 html.ti-on, html.ti-on body { touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-/* The sound button moves next to the pause button, so the right-hand column stays above the JUMP button */
-html.ti-on .snd-btn { top: 108px !important; right: 64px !important; }
 `;
 
 type Action = "gas" | "brake" | "drift" | "jump" | "left" | "right" | "fire" | "back" | "next";
