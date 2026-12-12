@@ -171,8 +171,10 @@ Spec: `docs/release/impl/P5a_ui-theme-menus.md`. P5b (HUD, lives-left, eliminate
   downloads when text on screen uses it, so the style not in use costs nothing. ~14 + 16 kB (Neon), ~11 + 39 kB (Juicy).
 - **String table** (`src/ui/strings.ts`): every menu/pause/settings/how-to text, keyed, English only.
 - **Loading screen** (`index.html`): title + progress bar in the picked style, there from the first moment (before the
-  game file runs), real progress from the `boot:*` stages (a creep in between so it never looks stuck), fades out
-  when the first picture is drawn (`appState.ts`). No images.
+  game file runs), real progress from the `boot:*` stages (the bar steps at each stage), fades out when the first
+  picture is drawn (`appState.ts`). No images, solid background, no blurred glows, no running animation: in headless
+  measurements a heavier screen slowed the world build (same CPU). Measured: first picture about 0.2 s later than
+  before P5a in headless software rendering (see the P5a report); to check on a real phone.
 - **Main menu** (`src/ui/mainMenu.ts`): title top left, player (CrazyGames name + avatar, or guest) + login link +
   How to play + Settings top right, PLAY (Enter) and the mode cards bottom left (Blur: "COMING SOON", not playable in
   the release build; still loads on the dev server), key hint bottom centre (desktop only). The middle stays free.
