@@ -208,3 +208,71 @@ GitHub Pages copy), or on the dev server Settings -> DEV -> UI style. The choice
 3. Keyboard: Enter plays, P pauses/resumes, clicking menu buttons then driving never re-presses them.
 4. Text readable in the small CrazyGames iframe (800×450), and on a 4:3 iPad.
 5. Which style you prefer (the pick decides P5b's HUD look).
+
+## Built in P5b (2026-12-12): HUD, lives-left, eliminated card, results screen, personal bests
+
+Spec: `docs/release/impl/P5b_hud-results.md`. Built on the P5a theme layer: both styles (Neon / Juicy), all sizes.
+P6 (drivable menu, transition, 3D podium) plugs into the results screen through the hooks below.
+
+**What was built**
+- **In-game HUD** (`src/ui/hud.ts`, redone, layout from the mockup): hearts top left (always on screen); top centre
+  "GET TO" + a swatch **in the called colour** with the colour's name (Neon: dark box with a glowing border in the
+  colour; Juicy: the box filled with the colour) + a countdown ring around the seconds (red at 3 s); the round chip
+  under it, with "OUTER RING FALLS AFTER THIS ROUND" in the chip when that round shrinks the platform; top right
+  **cars left** ("5/8" + one pip per car); notices at the bottom (on phones/tablets under the colour call, the touch
+  controls own the bottom corners). Sized by screen height with px minimums, inside the 16:9 stage on wide desktops.
+  The **pause button** and the **sound button** now sit in the HUD's top-right corner (pause in the corner, sound under
+  it; in the main menu the sound button sits under the Settings button), at least 48 px, safe areas respected, and
+  within the 150 px the touch controls keep free at the top (`touchInput.ts` `topReserve`).
+- **Lives-left moment:** after a fall that wasn't your last, "2 LIVES LEFT" big in the middle with three hearts (the
+  lost one breaks), a light vignette, and "RESPAWN IN 5" counting down (or "RESPAWNING NEXT ROUND"). About 2 s, it never
+  takes clicks or touches. The small "SPECTATING / RESPAWN IN" pill under the colour call takes over after it.
+- **Eliminated card** (`src/ui/results.ts` `EliminatedCard`): out of lives while the match goes on: "YOU PLACED 4TH OF
+  8" + SPECTATE + PLAY AGAIN (Enter), at the bottom centre so the middle of the view stays free. Spectating is the
+  default (doing nothing keeps watching); SPECTATE shrinks the card to a small "4TH · SPECTATING" bar with Play again.
+  P still pauses while you spectate. Replaces the old mid-match placing screen.
+- **Results screen** (`src/ui/results.ts` `ResultsScreen`, layout as approved in the mockup): left the title
+  ("VICTORY!" / "4TH PLACE" + "LAST CAR STANDING · 9 ROUNDS" / "OUT IN ROUND 7 · NOVA WINS") and the **podium area**
+  (empty and see-through; P6's 3D podium goes there); right the standings for every car (#, colour chip, name, BOT /
+  YOU tags, rounds survived, lives left as hearts, "WINNER" / "OUT R7", your row highlighted), the **four stat cards**
+  (rounds survived, close calls, jumps, falls, each with "NEW BEST" when it beats your record), MENU + PLAY AGAIN
+  (Enter). The screen darkens only towards the right (the podium side stays clear). Confetti on a win only (CSS, built
+  once, runs only while shown), `happytime()` on a win as before. Midgame ad timing unchanged (no ad call added).
+  4:3: a narrower right column and a smaller title. Ultrawide: inside the 16:9 stage. Phones: fits 800×450 and 915×412.
+  The pause button hides while the results are up; the sound button stays.
+- **Match stats** (`src/game/matchStats.ts`): per car placing, rounds survived, lives left, the round it went out in,
+  falls, jumps (a counter on the car controller, `CarController.jumpCount`) and close calls. Read only from car state
+  (position, grounded, lives, fallen), never from the keyboard, so it works for bots and later for online players.
+  Placings follow the existing tie-break (later fall, then more lives, then luck).
+  - **Close call:** you survive a round (not fallen when the next roam starts) and your last arrival on a tile of the
+    called colour came in the last 0.5 s of the countdown, or after it (in the air at zero and landing on a target).
+    An arrival = the tick your car's centre is over a target tile while on the ground, after not being so the tick
+    before. Parked on the colour since 2 s left = no close call; left it and came back at 0.3 s = close call.
+  - Rounds survived: rounds completed while still in. A car out in the roam after round n shows "OUT Rn" if the match
+    ended there.
+- **Personal bests** (`src/game/personalBests.ts`, the one place for them): matches played, wins, best placing, most
+  rounds survived, win streak (now and best), plus most close calls, most jumps and fewest falls in a win (for the
+  "NEW BEST" tags). Saved through the platform layer's storage (`platform.storage`: localStorage now, the CrazyGames
+  Data module once the SDK is up, no game code changes needed). A match counts the moment your placing is final (out,
+  or the match is over). "NEW BEST" shows only when there was a record to beat (not on your first match).
+- **"Your stats" card** in the main menu (`src/ui/statsCard.ts`, in P5a's `mainMenu.slots.stats`): wins, played, best
+  placing, most rounds, best streak. Hidden until your first finished match.
+- All new text is in `src/ui/strings.ts` (also the bot names and "1ST/2ND/3RD"); the round notices from `main.ts` moved
+  there too. A heart component (`.ui-heart`) and the corner anchor (`--ui-edge`, `--ui-side`, `--ui-corner-btn`) were
+  added to the theme layer.
+
+**Hooks for P6** (in `src/ui/results.ts`):
+- `onResultsShown(fn)`: `fn(data)` runs right after the results screen opens. `data.rows` is the standings, best first;
+  `rows[0..2]` are the podium cars, each with `carIndex` (its index in `main.ts` `racers`, to place the real car) and
+  `color`. Also `data.place`, `data.cars`, `data.rounds`.
+- `onResultsHidden(fn)`: runs when it closes (Play again, Menu, or a settings change restarting the match).
+- The podium area's element id: `results-podium` (`PODIUM_ELEMENT_ID`). Its `getBoundingClientRect()` is the free area
+  to frame the camera on (re-read it on resize).
+
+**What to test**
+1. A full match against bots, both styles: the HUD (colour, ring, round, hearts, cars left, notices), a fall (lives-left
+   moment), getting knocked out (eliminated card, Spectate, P to pause, Play again / Enter), and the end (results).
+2. Win a match: VICTORY, confetti, your row on top. Then beat a stat: "NEW BEST" on its card.
+3. The menu's "Your stats" card after a match.
+4. Phones/tablets: the top corners (pause, sound, cars left, hearts) never overlap the touch buttons; the results fit.
+5. Read the close-call count against what you felt in the match (is 0.5 s the right window?).

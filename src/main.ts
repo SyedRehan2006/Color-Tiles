@@ -54,7 +54,11 @@ import { initRotateNote, initTheme } from "./ui/theme";
 import { SettingsScreen } from "./ui/settingsScreen";
 import { HowToPlay } from "./ui/howToPlay";
 import { showPopup } from "./ui/popup";
-import { t } from "./ui/strings";
+import { BOT_NAMES, t } from "./ui/strings";
+import { EliminatedCard, ResultsScreen } from "./ui/results";
+import { mountStatsCard } from "./ui/statsCard";
+import { MatchStats } from "./game/matchStats";
+import { initBests } from "./game/personalBests";
 import { initTestFullscreen } from "./ui/testFullscreen";
 import { CAMERA_PARAMS, fairFov } from "./render/chaseCamera";
 import { initPlatform, platform as portal } from "./platform/platform"; // "portal": main.ts already has a tile "platform"
@@ -239,10 +243,15 @@ initTheme();
 const hud = new Hud();
 hud.setTimerVisible(settings.showTimer);
 if (BLUR) hud.setFreeMode();
+// End of a match (P5b): placings + stat cards, personal bests, the eliminated card and the results screen
+const matchStats = new MatchStats();
+initBests();
+const resultsScreen = new ResultsScreen({ onPlayAgain: () => restartMatch(), onMenu: () => toMenu() });
+const eliminatedCard = new EliminatedCard({ onPlayAgain: () => restartMatch() });
 // Sound: starts on the first key press or click (browsers do not allow it earlier)
 audio.install();
 installButtonClicks(() => sfx.click());
-mountMuteButton(156); // speaker button under the pause button (M toggles it too)
+mountMuteButton(); // speaker button under the pause button (M toggles it too)
 music.play();
 const carAudio = new CarAudio(); // engine hums and tire squeal
 // The three tuning panels are left out of the release build
@@ -278,6 +287,7 @@ rounds.onRoundSettled = () => {
   for (const r of racers) {
     if (!r.fallen && !r.eliminated && r.y < DOOMED_DEPTH) loseLife(r);
   }
+  matchStats.settleRound(); // close calls of the cars that made it through this round
   rounds.director.endRound(tileGrid.ringsLeft, aliveCount());
 };
 rounds.onRoamStart = () => {
@@ -285,7 +295,7 @@ rounds.onRoamStart = () => {
   if (matchOver) return;
   // Last resort against a stalemate: every car loses a life each round (docs/mechanics/04_rounds.md)
   if (rounds.director.drain) {
-    hud.notify("HEART DRAIN - EVERYONE LOSES A LIFE");
+    hud.notify(t("noticeDrain"));
     sfx.alarm();
     for (const r of racers) if (!r.fallen && !r.eliminated) loseLife(r);
     if (matchOver) return;
@@ -308,10 +318,10 @@ rounds.onRoundStart = () => {
   if (rounds.director.enabled) {
     if (rounds.director.overtime && !overtimeShown) {
       overtimeShown = true;
-      hud.notify("OVERTIME - THE TIMER KEEPS SHRINKING");
+      hud.notify(t("noticeOvertime"));
       sfx.notice();
     } else if (lastTargets > 0 && rounds.targets < lastTargets) {
-      hud.notify("FEWER SAFE TILES!");
+      hud.notify(t("noticeFewer"));
       sfx.notice();
     }
   }
@@ -611,6 +621,7 @@ function loseLife(r: Racer) {
   r.livesAtFall = r.lives;
   r.tieRoll = Math.random();
   r.markFallen();
+  matchStats.onFall(r);
   r.lives--;
   if (!settings.botRespawn && r !== player) r.lives = 0; // bots don't respawn: first fall is out
   if (rounds.state !== "roam") rounds.director.fell++; // a fall in the round (or its result pause)
@@ -619,7 +630,7 @@ function loseLife(r: Racer) {
   if (sudden && r.lives > 0) {
     if (!suddenShown) {
       suddenShown = true;
-      hud.notify("SUDDEN DEATH - NO MORE RESPAWNS");
+      hud.notify(t("noticeSudden"));
       sfx.alarm();
     }
     r.lives = 0;
@@ -627,7 +638,7 @@ function loseLife(r: Racer) {
   if (r === player) {
     hud.setLives(r.lives, MAX_LIVES);
     if (r.lives > 0) {
-      hud.flashMessage(`${r.lives} ${r.lives === 1 ? "LIFE" : "LIVES"} LEFT`, 0xff4d6d);
+      hud.showLivesLeft(r.lives, MAX_LIVES); // the big "2 LIVES LEFT" moment
       sfx.lifeLost();
     }
   }
@@ -639,47 +650,68 @@ function loseLife(r: Racer) {
   }
 }
 
-function ordinal(n: number) {
-  const suffix = ["th", "st", "nd", "rd"];
-  const v = n % 100;
-  return n + (suffix[(v - 20) % 10] || suffix[v] || suffix[0]);
-}
-
 function aliveCount() {
   let n = 0;
   for (const r of racers) if (!r.eliminated) n++;
   return n;
 }
 
-const lastEnd = { title: "", text: "" };
-function showEnd(title: string, text: string) {
-  perfNote("end screen");
-  const first = !overlayUp;
-  if (title === "YOU WIN!") sfx.win();
-  else if (first) sfx.lose();
-  if (title === "YOU WIN!" && first) portal.happytime(); // CrazyGames' celebration, wins only
-  if (matchOver) music.setIntensity(0.1); // calm music under the end screen
-  overlayUp = true;
-  lastEnd.title = title;
-  lastEnd.text = text;
-  hud.showGameOver(text, restartMatch, title);
-  reportGameplay(); // the end screen is not gameplay
+// ---- The end of a match for you (P5b): the eliminated card while the match goes on, the results screen at the end.
+// Placings and the stat cards come from matchStats (src/game/matchStats.ts); the screens are src/ui/results.ts.
+
+// Rounds the match has completed so far (a fall in the roam comes after the round it follows)
+function roundsSurvivedNow() {
+  return Math.max(rounds.state === "roam" ? rounds.round : rounds.round - 1, 0);
 }
 
-// Rounds you lived through (a fall in the roam comes after the round it follows)
-function survivedText() {
-  const survived = Math.max(rounds.state === "roam" ? rounds.round : rounds.round - 1, 0);
-  return `survived ${survived} round${survived === 1 ? "" : "s"}`;
+// The names in the results table: yours (the CrazyGames username, or a guest name) and the bots'
+function carNames() {
+  let bot = 0;
+  return racers.map((r) => (r === player ? portal.user.name : BOT_NAMES[bot++ % BOT_NAMES.length]));
 }
 
-// You are out of lives but the match goes on. `aliveNow` = cars still in after this tick's eliminations.
-function playerOut(aliveNow: number) {
+// You are out of lives but the match goes on: the eliminated card (spectate, or play again). Driving alone, the
+// match is over instead.
+function playerOut() {
   if (racers.length === 1) {
     matchOver = true;
-    showEnd("GAME OVER", `You ${survivedText()}`);
-  } else {
-    showEnd("GAME OVER", `You placed ${ordinal(aliveNow + 1)} of ${racers.length} - ${survivedText()}`);
+    showResults();
+    return;
   }
+  perfNote("eliminated card");
+  matchStats.finishPlayer(); // your placing is final: it goes into the personal bests now
+  sfx.lose();
+  overlayUp = true; // Enter = Play again
+  touch.setActive(false); // nothing left to drive
+  eliminatedCard.show(matchStats.placeOf(player), racers.length);
+  reportGameplay(); // spectating is not gameplay
+}
+
+// The match is over: the results screen (P6's 3D podium hooks onto it, see src/ui/results.ts)
+function showResults() {
+  perfNote("end screen");
+  const first = !overlayUp; // false when you were already out (the lose sound played then)
+  matchStats.finishPlayer();
+  const place = matchStats.placeOf(player);
+  const win = racers.length > 1 && place === 1;
+  if (win) sfx.win();
+  else if (first) sfx.lose();
+  if (win && first) portal.happytime(); // CrazyGames' celebration, wins only
+  music.setIntensity(0.1); // calm music under the end screen
+  overlayUp = true;
+  eliminatedCard.hide();
+  touch.setActive(false);
+  const rows = matchStats.rows();
+  resultsScreen.show({
+    rows,
+    place,
+    cars: racers.length,
+    rounds: rows[0]?.roundsSurvived ?? 0,
+    maxLives: MAX_LIVES,
+    stats: matchStats.playerStats(),
+    newBests: matchStats.newBests,
+  });
+  reportGameplay(); // the end screen is not gameplay
 }
 
 // Who outlasted whom when cars fall in the same tick: the later fall, then more lives, then luck
@@ -701,15 +733,9 @@ function endMatch(fellNow: Racer[], aliveNow: number) {
     winner.lives = Math.max(1, winner.lives);
     dropAt(winner);
   }
-  if (winner === player) {
-    hud.setLives(player.lives, MAX_LIVES);
-    showEnd("YOU WIN!", `Last car standing after ${rounds.round} round${rounds.round === 1 ? "" : "s"}`);
-  } else if (ranked.includes(player)) {
-    const place = aliveNow + ranked.indexOf(player) + 1;
-    showEnd("GAME OVER", `You placed ${ordinal(place)} of ${racers.length} - ${survivedText()}`);
-  } else if (overlayUp) {
-    showEnd(lastEnd.title, `${lastEnd.text} - a bot won the match`); // you were already out
-  }
+  matchStats.setWinner(winner, rounds.round);
+  if (winner === player) hud.setLives(player.lives, MAX_LIVES);
+  showResults();
 }
 
 // Start the match over: full lives, all tiles back and reshuffled, every car dropped onto a tile
@@ -735,7 +761,10 @@ function restartMatch() {
     blurWhole = -1;
   }
   overlayUp = false;
-  hud.hideGameOver();
+  resultsScreen.hide();
+  eliminatedCard.hide();
+  hud.resetMatch();
+  touch.setActive(true); // the end screens turned the touch controls off
   resetArena();
   sfx.matchStart();
   music.setIntensity(0.3);
@@ -747,6 +776,7 @@ function restartMatch() {
   lastTargets = 0;
   justOut.length = 0;
   for (const r of racers) r.brain?.reset(); // bots forget the last match (round numbers restart at 1)
+  matchStats.reset(racers, carNames()); // placings, falls, jumps and close calls start from zero
   if (!BLUR) rounds.start(); // Blur mode has no rounds (yet)
   reportGameplay(); // Play again from the end screen: gameplay again
 }
@@ -786,7 +816,8 @@ function parkForMenu() {
     blurHud!.setVisible(false);
   }
   overlayUp = false;
-  hud.hideGameOver();
+  resultsScreen.hide();
+  eliminatedCard.hide();
   hud.setSpectate(false, null);
   resetArena();
   followed = player;
@@ -829,7 +860,8 @@ function startPlaying() {
   reportGameplay();
 }
 function pauseGame() {
-  if (appState !== "playing" || overlayUp) return;
+  // Not over the results screen. While you spectate after being knocked out (eliminated card) you can still pause.
+  if (appState !== "playing" || resultsScreen.isOpen) return;
   appState = "paused";
   menus.showPause();
   reportGameplay();
@@ -902,7 +934,7 @@ const menus = new Menus({
   onQuitToMenu: toMenu,
 }, settingsScreen, howToPlay);
 const mainMenu = new MainMenu(MODE, { onPlay: play, onPickMode: pickMode }, settingsScreen, howToPlay);
-hud.onMenu = toMenu; // the end screen's Menu button
+mountStatsCard(mainMenu.slots.stats); // "Your stats" card under the mode cards (personal bests)
 
 window.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
@@ -1101,7 +1133,7 @@ const input = {
 };
 const debugText = document.createElement("pre");
 debugText.style.cssText =
-  "position:fixed;top:8px;left:8px;margin:0;color:#fff;font:14px monospace;text-shadow:0 0 3px #000;pointer-events:none";
+  "position:fixed;top:max(64px,13vh);left:8px;margin:0;color:#fff;font:14px monospace;text-shadow:0 0 3px #000;pointer-events:none";
 if (!RELEASE) document.body.appendChild(debugText);
 let jumpCount = 0;
 
@@ -1359,6 +1391,7 @@ function animate() {
       });
     }
     if (!matchOver && !BLUR) rounds.update(FIXED_DT); // may drop cars back in when a roam starts
+    if (!matchOver && !BLUR) matchStats.tick(rounds.state, rounds.timeLeft, rounds.targetColor, tileGrid); // close calls
     if (combatRun) {
       combat.update(FIXED_DT); // shots, traps, storms, pickups, wrecks
       if (cardsOnly) c7.update(combat.fighters, FIXED_DT); // cyberpunk 7 power-ups (boost)
@@ -1385,14 +1418,15 @@ function animate() {
     }
     if (justOut.length > 0) {
       const aliveNow = aliveCount();
-      const fellNow = justOut.slice();
+      const fellNow = justOut.slice().sort((a, b) => outlasted(b, a)); // best first (the tie-break order)
       justOut.length = 0;
+      matchStats.recordOuts(fellNow, aliveNow, roundsSurvivedNow()); // their placings
       perfNote("car out");
       if (fellNow.some((r) => r !== player)) sfx.carOut();
       if (racers.length > 1 && aliveNow <= 1 && !matchOver) {
         endMatch(fellNow, aliveNow); // last car standing; if the last ones fell together the tie-break picks
       } else if (fellNow.includes(player) && !matchOver) {
-        playerOut(aliveNow);
+        playerOut();
       }
     }
     const alive = aliveCount();
@@ -1401,7 +1435,7 @@ function animate() {
       hud.setAlive(alive, racers.length);
       if (!BLUR && !suddenShown && racers.length > settings.suddenDeathAt && alive <= settings.suddenDeathAt && !matchOver) {
         suddenShown = true;
-        hud.notify("SUDDEN DEATH - NO MORE RESPAWNS");
+        hud.notify(t("noticeSudden"));
         sfx.alarm();
       }
       updateMusicIntensity();
@@ -1497,6 +1531,7 @@ function animate() {
     ? null
     : Math.ceil(BLUR || rounds.state === "roam" ? Math.max(player.respawnDelay, 0) : rounds.secondsToNextRoam);
   hud.setSpectate(spectateMode !== null, respawnIn);
+  hud.setRespawn(player.fallen && !player.eliminated && !matchOver && !BLUR ? respawnIn : null); // lives-left moment's line
 
   // Chase camera follows the smoothed position and heading. It stops following a car that falls
   // (it never goes below y = -1), so you watch the car drop away instead of chasing it down.
@@ -1675,7 +1710,7 @@ if (import.meta.env.DEV) {
     play,
     toMenu,
     pause: pauseGame,
-    showEnd, // e.g. __app.showEnd("YOU WIN!", "test") to check happytime
+    showResults, // e.g. __app.showResults() to see the results screen with the match so far
     popup: showPopup, // P5a: e.g. __app.popup({ title: "ROOM FULL", text: "..." }) shows the shared popup style
     state: () => appState,
     // Round state + the tile color under each car (index 0 = you): e.g. check bots reach the called color
@@ -1692,6 +1727,7 @@ if (import.meta.env.DEV) {
     setQuality: (c: QualityChoice) => setQualityChoice(c),
     perf: () => perf,
     rounds: () => rounds,
+    stats: () => matchStats, // P5b: placings, falls, jumps, close calls (src/game/matchStats.ts)
   };
 }
 animate();

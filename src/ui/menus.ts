@@ -7,16 +7,17 @@ import type { SettingsScreen } from "./settingsScreen";
 import { t } from "./strings";
 import { UI_ICON, h, uiButton } from "./theme";
 
-// The pause button keeps its old spot (top right, under the HUD's round/lives/cars text; P5b redoes the HUD), now
-// 48 px for fingers (same centre as the old 40 px button).
+// The pause button sits in the top-right corner of the HUD (P5b: same corner anchor as the HUD, theme.ts --ui-edge /
+// --ui-side, inside the 16:9 stage on wide screens), at least 48 px for fingers. The sound button sits under it.
 const STYLE = `
 .mn-pause .ui-card { width: min(94cqw, max(280px, 58cqh)); align-items: stretch; text-align: center; }
 .mn-pause .ui-h { font-size: max(28px, 9cqh); margin-bottom: max(2px, 1cqh); }
 .mn-pause .ui-btn { width: 100%; }
 .mn-pause .ui-btn.primary { font-size: max(20px, 5cqh); min-height: max(52px, 10cqh); }
-.mn-pausebtn { position: fixed; top: 104px; right: 12px; z-index: 5; width: 48px; height: 48px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+.mn-pausebtn { position: fixed; top: calc(var(--ui-edge) + env(safe-area-inset-top)); right: calc(var(--ui-side) + var(--ui-edge) + env(safe-area-inset-right));
+  z-index: 5; width: var(--ui-corner-btn); height: var(--ui-corner-btn); border-radius: 50%; border: 0; padding: 0; cursor: pointer;
   background: var(--ui-chip-bg); color: var(--ui-chip-fg); display: grid; place-items: center; -webkit-tap-highlight-color: transparent; }
-.mn-pausebtn svg { width: 20px; height: 20px; }
+.mn-pausebtn svg { width: 42%; height: 42%; }
 html[data-ui-style="neon"] .mn-pausebtn { border: 1.5px solid #3df5ffb3; box-shadow: 0 0 10px #3df5ff55; color: #fff; }
 html[data-ui-style="juicy"] .mn-pausebtn { background: #ffffffd9; color: var(--ui-ink); box-shadow: 0 4px 0 #1a0f3a66; }
 .mn-pausebtn:hover { filter: brightness(1.25); }

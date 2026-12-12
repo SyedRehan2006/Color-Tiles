@@ -13,7 +13,11 @@
 import { getDeviceType, isTouchDevice, onDeviceType } from "../platform/device";
 
 const STYLE = `
-:root { --ui-touch-min: 48px; }
+:root { --ui-touch-min: 48px;
+  /* The screen-corner anchor shared by the HUD and the fixed corner buttons (pause, sound), P5b. --ui-side is how
+     far the 16:9 stage sits in from the window's side on wide desktop screens (0 on phones/tablets: full width). */
+  --ui-edge: max(10px, 4vh); --ui-side: calc((100vw - min(100vw, 177.78vh)) / 2); --ui-corner-btn: max(48px, 6.5vh); }
+html.ui-touch { --ui-side: 0px; }
 html[data-ui-style="neon"] {
   --ui-font: "Rajdhani", system-ui, "Segoe UI", sans-serif; --ui-font-w: 700;
   --ui-font-display: "Audiowide", system-ui, "Segoe UI", sans-serif; --ui-display-w: 400;
@@ -106,6 +110,10 @@ kbd.ui-key { display: inline-block; font: inherit; font-size: .9em; padding: .12
 .ui-seg button { pointer-events: auto; cursor: pointer; font: inherit; font-size: max(13px, 2.4cqh); border: 0; min-height: 40px; padding: 0 .8em; white-space: nowrap; }
 .ui-seg button:focus { outline: none; }
 .ui-badge { display: inline-block; font-size: .62em; padding: .15em .5em; border-radius: .3em; letter-spacing: .08em; vertical-align: middle; white-space: nowrap; }
+/* A heart (lives): HUD, lives-left moment, results table (P5b). The shape is a mask, the colour the background. */
+.ui-heart { display: block; flex: none; width: max(22px, 5.2cqh); height: max(22px, 5.2cqh);
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M12 21.5s-7.8-4.7-10.2-9.6C.2 8.4 2.4 3.8 6.6 3.8c2.3 0 3.9 1.3 5.4 3.2 1.5-1.9 3.1-3.2 5.4-3.2 4.2 0 6.4 4.6 4.8 8.1-2.4 4.9-10.2 9.6-10.2 9.6z'/></svg>") center/contain no-repeat;
+          mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M12 21.5s-7.8-4.7-10.2-9.6C.2 8.4 2.4 3.8 6.6 3.8c2.3 0 3.9 1.3 5.4 3.2 1.5-1.9 3.1-3.2 5.4-3.2 4.2 0 6.4 4.6 4.8 8.1-2.4 4.9-10.2 9.6-10.2 9.6z'/></svg>") center/contain no-repeat; }
 
 /* ---------- popup (the shared message style) ---------- */
 .ui-popup { width: min(94cqw, max(300px, 80cqh)); text-align: center; align-items: center; }
@@ -162,6 +170,8 @@ html[data-ui-style="neon"] .ui-seg button { color: var(--ui-fg-dim); background:
 html[data-ui-style="neon"] .ui-seg button.on { color: var(--ui-ink); background: var(--ui-accent); border-color: var(--ui-accent); box-shadow: 0 0 10px #3df5ff88; }
 html[data-ui-style="neon"] .ui-badge { color: var(--ui-ink); background: var(--ui-accent-2); }
 html[data-ui-style="neon"] .ui-small, html[data-ui-style="neon"] .ui-dim { color: var(--ui-fg-dim); }
+html[data-ui-style="neon"] .ui-heart { background: var(--ui-heart); filter: drop-shadow(0 0 1cqh var(--ui-heart)); }
+html[data-ui-style="neon"] .ui-heart.lost { background: #ffffff30; filter: none; }
 
 /* ================= STYLE B: JUICY ================= */
 html[data-ui-style="juicy"] .ui-logo { color: #fff; -webkit-text-stroke: .5cqh var(--ui-ink); paint-order: stroke fill; text-shadow: 0 .9cqh 0 var(--ui-ink);
@@ -207,6 +217,8 @@ html[data-ui-style="juicy"] .ui-seg button { color: var(--ui-ink); background: #
 html[data-ui-style="juicy"] .ui-seg button.on { color: #fff; background: var(--ui-ink); border-color: var(--ui-ink); }
 html[data-ui-style="juicy"] .ui-badge { color: #fff; background: var(--ui-accent); }
 html[data-ui-style="juicy"] .ui-small, html[data-ui-style="juicy"] .ui-card .ui-dim { color: var(--ui-fg-dim); }
+html[data-ui-style="juicy"] .ui-heart { background: var(--ui-heart); filter: drop-shadow(0 .5cqh 0 var(--ui-ink)); }
+html[data-ui-style="juicy"] .ui-heart.lost { background: #ffffff40; filter: drop-shadow(0 .5cqh 0 #00000055); }
 `;
 
 // A small inline icon set (no image files). currentColor, so each style colours them.
