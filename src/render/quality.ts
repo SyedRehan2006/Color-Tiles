@@ -123,7 +123,10 @@ function guessLevel(): { level: QualityLevel; reason: string } {
   const g = gpuName.toLowerCase();
   const device = getDeviceType();
   const nav = navigator as Navigator & { deviceMemory?: number };
-  const mem = nav.deviceMemory ?? 8;
+  // A browser that hides the GPU (Brave) also gives random memory and core numbers (seen: 16 GB, then 4 GB on the
+  // same PC), so a fake "4 GB" would start Auto on Low and cost extra level steps (each a shader-rebuild hitch).
+  // Then the memory is ignored: desktop starts on Medium, phones on Low (as they would anyway), and Auto climbs.
+  const mem = gpuHidden ? 8 : (nav.deviceMemory ?? 8);
   if (/swiftshader|llvmpipe|software|basic render|microsoft basic/.test(g)) return { level: "low", reason: "software rendering" };
   if (device !== "desktop") {
     // Phones and tablets: Medium for the strong GPUs, Low for the rest
