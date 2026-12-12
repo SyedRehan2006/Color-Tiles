@@ -10,8 +10,8 @@ Build specs for the agents. Each package has its own file with its scope, the fi
 | 2 | P4 Performance tools + Graphics levels | `P4_performance.md` | Done, awaiting playtest |
 | 2 | P7 Mobile controls (layout A) + screen sizes + fair camera | `P7_mobile-controls.md` | Done, awaiting playtest |
 | 3 | P5a UI theme layer + menu screens (loading, menu, settings, pause, how to play, popups) | `P5a_ui-theme-menus.md` | Done, awaiting playtest |
-| 3 | P5b HUD, lives-left, eliminated, results screen, personal bests | to write | |
-| 3 | P6 Drivable menu + transition + 3D podium | to write | |
+| 3 | P5b HUD, lives-left, eliminated, results screen, personal bests | `P5b_hud-results.md` | In progress |
+| 3 | P6 Drivable menu + transition + 3D podium | `P6_drivable-menu-podium.md` | In progress |
 
 **Rule:** after each wave the user playtests and gives feedback, fixes are made, and only then does the next wave start.
 
