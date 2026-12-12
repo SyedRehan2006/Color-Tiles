@@ -26,7 +26,7 @@ const NEON_T = 0.07; // m: thickness of the glowing edges
 // Camera
 const FOV = 40; // degrees, vertical: narrower than the chase camera, so the cars look less stretched
 const ELEVATION = 0.3; // rad the camera sits above the podium's middle
-const FRAME_RADIUS = 5.3; // m: a ball around the podium and the cars (with a hop) that must fit the free area
+const FRAME_RADIUS = 5.7; // m: a ball around the podium and the cars (with a hop) that must fit the free area
 const FRAME_Y = 1.4; // m: the middle of that ball above the floor
 const SWAY = 0.12; // rad: the camera drifts slowly from side to side
 const SWAY_SPEED = 0.3; // rad/s

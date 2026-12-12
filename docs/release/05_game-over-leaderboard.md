@@ -1,8 +1,9 @@
 # #4 Game Over Screen and Leaderboard
 
-Status: **discussing** (started 2026-12-08). No code yet.
+Status: **results screen built in P5b (2026-12-12), awaiting playtest**; the 3D podium comes from P6. Started 2026-12-08.
+What was built (results screen, eliminated card, match stats, close calls, personal bests): `04_ui-redesign.md`, "Built in P5b".
 
-## Current game over (2026-12-08)
+## Game over before P5b (2026-12-08)
 
 - `main.ts` `showEnd()` → `hud.showGameOver(text, restartMatch, title)`: one title ("YOU WIN!" / "GAME OVER" / placing), one line of text (rounds survived), and a **Play Again** button (Enter also works).
 - When the player is knocked out mid-match, the placing screen shows while the match carries on.

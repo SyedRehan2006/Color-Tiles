@@ -7,7 +7,8 @@ import { platform } from "../platform/platform";
 import { isTouchDevice } from "../platform/device";
 
 const STYLE = `
-.test-fs { position: fixed; left: max(12px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
+/* under the HUD's hearts (P5b: the hearts own the top-left corner) */
+.test-fs { position: fixed; left: max(12px, env(safe-area-inset-left)); top: calc(env(safe-area-inset-top) + max(10px, 4vh) + max(22px, 5.2vh) + 12px);
   z-index: 50; width: 44px; height: 44px; border-radius: 12px; border: 0; padding: 0; cursor: pointer;
   background: var(--ui-chip-bg, rgba(20, 24, 40, 0.7)); color: var(--ui-chip-fg, #fff); display: flex; align-items: center; justify-content: center;
   -webkit-tap-highlight-color: transparent; }
