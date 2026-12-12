@@ -50,6 +50,11 @@ import { CAR_PARAMS } from "./game/carController";
 import { cardColor } from "./render/powerCards";
 import { type AppState, hideLoadingLine, sdkLoadingStart, sdkLoadingStop } from "./game/appState";
 import { MainMenu } from "./ui/mainMenu";
+import { initRotateNote, initTheme } from "./ui/theme";
+import { SettingsScreen } from "./ui/settingsScreen";
+import { HowToPlay } from "./ui/howToPlay";
+import { showPopup } from "./ui/popup";
+import { t } from "./ui/strings";
 import { initTestFullscreen } from "./ui/testFullscreen";
 import { CAMERA_PARAMS, fairFov } from "./render/chaseCamera";
 import { initPlatform, platform as portal } from "./platform/platform"; // "portal": main.ts already has a tile "platform"
@@ -228,6 +233,8 @@ setGround(tileGrid);
 const tumbleFloor = new TumbleFloor(world, tileGrid); // tile colliders, only for cars tumbling off an edge
 const platform = BLUR ? createGlassArena(scene, tileGrid) : createTilePlatform(scene, tileGrid);
 
+// UI theme layer (P5a, src/ui/theme.ts): the shared styles every menu screen uses, in the picked UI style
+initTheme();
 // Rounds: pick a color, lay out the tiles, count down. The HUD shows the called color and time.
 const hud = new Hud();
 hud.setTimerVisible(settings.showTimer);
@@ -882,6 +889,9 @@ function pickMode(mode: GameMode) {
   location.href = url.toString();
 }
 
+// Settings and How to play: one of each, opened from the main menu and from the pause menu
+const settingsScreen = new SettingsScreen();
+const howToPlay = new HowToPlay();
 const menus = new Menus({
   onPause: pauseGame,
   onResume: startPlaying,
@@ -890,15 +900,17 @@ const menus = new Menus({
     startPlaying();
   },
   onQuitToMenu: toMenu,
-});
-const mainMenu = new MainMenu(MODE, { onPlay: play, onPickMode: pickMode });
+}, settingsScreen, howToPlay);
+const mainMenu = new MainMenu(MODE, { onPlay: play, onPickMode: pickMode }, settingsScreen, howToPlay);
 hud.onMenu = toMenu; // the end screen's Menu button
 
 window.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
   if (appState === "loading" || portal.adPlaying) return; // no keys while a video ad runs
   if (appState === "menu") {
-    if ((e.code === "Enter" || e.code === "NumpadEnter") && !e.repeat) play();
+    // Enter = Play (through the menu: first-time How to play on touch, nothing while Settings etc. are open).
+    // Not when a keyboard user has Tabbed to a button: then Enter presses that button.
+    if ((e.code === "Enter" || e.code === "NumpadEnter") && !e.repeat && !(e.target instanceof HTMLButtonElement)) mainMenu.pressPlay();
     return;
   }
   // P pauses. Not Escape: on CrazyGames it exits fullscreen (a portal rule)
@@ -1066,6 +1078,7 @@ await Promise.all([
   sdkWait,
 ]);
 initTestFullscreen(); // phone tests on the GitHub copy only; never on CrazyGames (src/ui/testFullscreen.ts)
+initRotateNote(portal.id !== "crazygames", t("rotate"), t("rotateSub")); // portrait phones: CrazyGames has its own prompt
 const perf = PERF ? new PerfOverlay(renderer, () => [pictureW, pictureH, appliedRatio]) : null; // ?perf: the readout and match report (every build)
 
 // Game loop with a fixed physics timestep (like FixedUpdate + Update)
@@ -1663,6 +1676,7 @@ if (import.meta.env.DEV) {
     toMenu,
     pause: pauseGame,
     showEnd, // e.g. __app.showEnd("YOU WIN!", "test") to check happytime
+    popup: showPopup, // P5a: e.g. __app.popup({ title: "ROOM FULL", text: "..." }) shows the shared popup style
     state: () => appState,
     // Round state + the tile color under each car (index 0 = you): e.g. check bots reach the called color
     bots: () => ({ state: rounds.state, round: rounds.round, target: rounds.targetColor, under: racers.map((r) => (r.fallen ? null : tileGrid.colors[tileGrid.tileAt(r.x, r.z)] ?? -1)), alive: racers.filter((r) => !r.fallen && r.lives > 0).length }),

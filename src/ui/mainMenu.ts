@@ -1,119 +1,198 @@
-// The main menu: title, mode selector, Play button and the key list, as plain HTML over the live 3D world.
-// It used to be its own page (index.html + menu.ts with its own scene); now it is an overlay on the game page,
-// so Play starts a match without reloading anything. Unity comparison: a screen-space Canvas you enable/disable.
-// The look is the old menu's for now (the real menu style comes in P5).
+// The main menu (P5a), as plain HTML over the live 3D world (the middle stays free for the car; P6 makes it drivable).
+// Layout from mockups/ui-styles.html: title top left, player + Settings + How to play top right, Play and the mode
+// cards bottom left, the key hint bottom centre (desktop). Phones/tablets: the same, sized for fingers.
+// The look comes from the theme layer (src/ui/theme.ts), so both UI styles work. Unity comparison: a screen-space
+// Canvas you enable/disable.
+//
+// Hooks for later packages (nothing visible yet):
+//   slots.stats       P5b's "Your stats" card (under the mode cards)
+//   slots.multiplayer the multiplayer buttons (private room: create / join / invite)
 import { MODES, type GameMode } from "../game/mode";
 import { RELEASE } from "../build";
 import { platform, type PlatformUser } from "../platform/platform";
+import { HowToPlay, releaseFocus, showRealKeys } from "./howToPlay";
+import type { SettingsScreen } from "./settingsScreen";
+import { popupOpen } from "./popup";
+import { t, type StringKey } from "./strings";
+import { UI_ICON, h, uiIconButton } from "./theme";
 
 const STYLE = `
-.mm { position: fixed; inset: 0; z-index: 4; pointer-events: none; user-select: none; display: none;
-  font-family: system-ui, "Segoe UI", sans-serif; }
+.mm { z-index: 4; display: none; }
 .mm.show { display: block; }
-.mm h1 { position: absolute; top: 6vh; left: 0; right: 0; margin: 0; text-align: center; font-weight: 600; letter-spacing: 0.04em;
-  font-size: clamp(34px, 7vw, 96px); color: #f0b4ff; text-shadow: 0 0 18px rgba(240, 120, 255, 0.55), 0 0 48px rgba(150, 60, 255, 0.4); }
-.mm-side { position: absolute; left: 8vw; top: 62%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
-.mm-play { pointer-events: auto; cursor: pointer; border: 0; padding: 16px 0; width: clamp(180px, 20vw, 300px); font-size: clamp(22px, 2.6vw, 36px);
-  font-weight: 700; color: #1a1030; background: #ffe500; box-shadow: 0 0 24px rgba(255, 229, 0, 0.45); transition: transform 0.1s, background 0.1s; }
-.mm-play:hover { background: #fff27a; transform: scale(1.04); }
-.mm-modes { display: flex; gap: 8px; width: clamp(180px, 20vw, 300px); }
-.mm-mode { pointer-events: auto; cursor: pointer; flex: 1; padding: 9px 0; font-size: clamp(13px, 1.2vw, 17px); font-weight: 700; letter-spacing: 0.06em;
-  color: #f0b4ff; background: rgba(20, 8, 40, 0.55); border: 2px solid rgba(240, 120, 255, 0.45); transition: background 0.1s, color 0.1s, border-color 0.1s; }
-.mm-mode:hover { border-color: #f0b4ff; }
-.mm-mode.on { color: #1a1030; background: #f0b4ff; border-color: #f0b4ff; box-shadow: 0 0 16px rgba(240, 120, 255, 0.5); }
-.mm-mode:disabled { cursor: default; opacity: 0.45; border-color: rgba(240, 120, 255, 0.25); }
-.mm-mode small { display: block; font-size: 0.62em; letter-spacing: 0.1em; opacity: 0.85; }
-.mm-label { color: #f0b4ff; font-size: clamp(12px, 1vw, 15px); font-weight: 600; letter-spacing: 0.2em; opacity: 0.8; }
-.mm-hint { color: #ffe500; font-size: clamp(18px, 1.7vw, 26px); font-weight: 600; line-height: 1.55; margin-top: 10px; text-shadow: 0 0 10px rgba(255, 229, 0, 0.35); }
-.mm-hint b { display: inline-block; min-width: 3.6em; }
-.mm-user { position: absolute; top: 14px; right: 16px; display: flex; align-items: center; gap: 8px; color: #f0b4ff;
-  font-size: clamp(13px, 1.1vw, 16px); font-weight: 600; letter-spacing: 0.04em; text-shadow: 0 0 6px rgba(0, 0, 0, 0.6); }
-.mm-user img { width: 28px; height: 28px; border-radius: 50%; display: none; }
-.mm-login { pointer-events: auto; cursor: pointer; padding: 4px 10px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
-  color: #f0b4ff; background: rgba(20, 8, 40, 0.55); border: 1px solid rgba(240, 120, 255, 0.45); display: none; }
-.mm-login:hover { border-color: #f0b4ff; }
-@media (max-width: 700px) { .mm-side { left: 50%; top: auto; bottom: 8vh; transform: translateX(-50%); align-items: center; text-align: center; } }
+.mm-title { left: 5cqh; top: 5cqh; }
+.mm-title small { display: block; margin-top: 1.6cqh; font-size: max(12px, 2.6cqh); letter-spacing: .35em; }
+.mm-tr { right: 4cqh; top: 4cqh; display: flex; gap: max(8px, 1.6cqh); align-items: center; }
+.mm-profile { display: flex; gap: max(8px, 1.2cqh); align-items: center; padding: max(4px, .8cqh) max(10px, 1.6cqh) max(4px, .8cqh) max(4px, .8cqh);
+  min-height: max(48px, 7.5cqh); max-width: max(180px, 36cqh); pointer-events: auto; }
+.mm-avatar { flex: none; width: max(32px, 6cqh); height: max(32px, 6cqh); display: grid; place-items: center; overflow: hidden;
+  font-family: var(--ui-font-display); font-size: max(15px, 3cqh); }
+.mm-avatar img { width: 100%; height: 100%; object-fit: cover; display: none; }
+.mm-profile b { display: block; font-size: max(13px, 2.4cqh); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-login { pointer-events: auto; cursor: pointer; font: inherit; border: 0; padding: 2px 0; background: none; display: none;
+  font-size: max(11px, 1.9cqh); letter-spacing: .1em; text-decoration: underline; text-underline-offset: 3px; }
+.mm-left { left: 5cqh; bottom: 7cqh; display: flex; flex-direction: column; gap: max(8px, 1.8cqh); width: max(220px, 46cqh); }
+.mm-left .ui-btn.big { width: 100%; }
+.mm-mode { pointer-events: auto; cursor: pointer; font: inherit; color: inherit; text-align: left; display: flex; gap: max(8px, 1.6cqh); align-items: center;
+  padding: max(6px, 1.4cqh) max(10px, 1.8cqh); min-height: var(--ui-touch-min); }
+.mm-mode b { display: block; font-family: var(--ui-font-display); font-weight: var(--ui-display-w); font-size: max(13px, 2.6cqh); }
+.mm-mode small { display: block; font-size: max(11px, 1.9cqh); opacity: .85; margin-top: .3cqh; line-height: 1.25; }
+.mm-mode .ui-badge { margin-left: .6em; }
+.mm-mode:disabled { cursor: default; }
+.mm-mode.soon { opacity: .72; }
+.mm-ico { flex: none; width: max(28px, 6cqh); height: max(28px, 6cqh); display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.mm-ico i { border-radius: 2px; }
+.mm-hint { left: 50%; bottom: 3cqh; transform: translateX(-50%); font-size: max(11px, 2cqh); white-space: nowrap; display: flex; gap: max(6px, 1.2cqh); align-items: center; }
+html.ui-touch .mm-hint { display: none; }
+.mm-slot:empty { display: none; }
+/* 4:3 tablets and other near-square screens: a tighter layout (smaller title, the cards a bit narrower) */
+@container (max-aspect-ratio: 3/2) {
+  .mm-title .ui-logo { font-size: max(28px, 8cqh); }
+  .mm-left { width: max(220px, 42cqh); bottom: 5cqh; }
+}
+/* Portrait (only seen under the rotate prompt, but it must not break): title under the top row, cards full width */
+@container (max-aspect-ratio: 1/1) {
+  .mm-title { top: calc(6cqh + 48px); }
+  .mm-title .ui-logo { font-size: max(24px, 11cqw); }
+  .mm-left { width: calc(100cqw - 10cqh); }
+}
+html[data-ui-style="neon"] .mm-title small { color: var(--ui-accent); text-shadow: 0 0 1cqh var(--ui-accent); }
+html[data-ui-style="neon"] .mm-avatar { border-radius: 50%; background: linear-gradient(135deg, var(--ui-accent-2), #6a3dff); color: #fff; }
+html[data-ui-style="neon"] .mm-login { color: var(--ui-accent); }
+html[data-ui-style="neon"] .mm-mode.active { border-color: var(--ui-accent); box-shadow: 0 0 1.6cqh #3df5ff88, inset 0 0 1.2cqh #3df5ff33; }
+html[data-ui-style="neon"] .mm-mode:not(:disabled):hover { background: rgba(30, 10, 70, .9); }
+html[data-ui-style="neon"] .mm-hint { color: #e6d6ff; text-shadow: 0 0 1cqh #000; }
+html[data-ui-style="juicy"] .mm-title small { color: var(--ui-yellow); text-shadow: 0 .4cqh 0 var(--ui-ink); }
+html[data-ui-style="juicy"] .mm-avatar { border-radius: 1cqh; background: #ff4f9a; color: #fff; }
+html[data-ui-style="juicy"] .mm-login { color: #ff4f9a; }
+html[data-ui-style="juicy"] .mm-mode { transform: skewX(-8deg); }
+html[data-ui-style="juicy"] .mm-mode > * { transform: skewX(8deg); }
+html[data-ui-style="juicy"] .mm-mode.active { outline: .6cqh solid var(--ui-yellow); }
+html[data-ui-style="juicy"] .mm-hint { color: #fff; text-shadow: 0 .3cqh 0 var(--ui-ink); }
 `;
 
+// The mode cards' little tile icons and texts
+const MODE_INFO: Record<GameMode, { name: StringKey; desc: StringKey; colors: string[] }> = {
+  tiles: { name: "modeTiles", desc: "modeTilesDesc", colors: ["#ff1744", "#3d7bff", "#39ff14", "#fff200"] },
+  blur: { name: "modeBlur", desc: "modeBlurDesc", colors: ["#b025ff", "#3df5ff", "#3df5ff", "#b025ff"] },
+};
+
 export interface MainMenuCallbacks {
-  onPlay: () => void; // Play button (Enter is handled in main.ts, where the key handler knows the app state)
-  onPickMode: (mode: GameMode) => void; // a different mode than the one loaded was picked
+  onPlay: () => void; // start a match (after the first-time How to play card on phones/tablets)
+  onPickMode: (mode: GameMode) => void; // a different mode than the one loaded was picked (dev only)
 }
 
 export class MainMenu {
   private root: HTMLDivElement;
+  /** Reserved spots for later packages (empty = hidden) */
+  readonly slots: { stats: HTMLDivElement; multiplayer: HTMLDivElement };
 
   // current: the mode this page was loaded with (lit in the selector)
-  constructor(current: GameMode, cb: MainMenuCallbacks) {
+  private cb: MainMenuCallbacks;
+  private settings: SettingsScreen;
+  private howTo: HowToPlay;
+
+  constructor(current: GameMode, cb: MainMenuCallbacks, settings: SettingsScreen, howTo: HowToPlay) {
+    this.cb = cb;
+    this.settings = settings;
+    this.howTo = howTo;
     const style = document.createElement("style");
     style.textContent = STYLE;
     document.head.appendChild(style);
 
-    this.root = document.createElement("div");
-    this.root.className = "mm";
-    this.root.innerHTML = `
-      <h1>Neo-Rider</h1>
-      <div class="mm-user"><img alt=""><span class="mm-name"></span><button type="button" class="mm-login">LOG IN</button></div>
-      <div class="mm-side">
-        <div class="mm-label">MODE</div>
-        <div class="mm-modes"></div>
-        <button type="button" class="mm-play">Play</button>
-        <div class="mm-hint">
-          <div><b data-keys="KeyW">W</b> Accelerate</div>
-          <div><b data-keys="KeyS">S</b> Brake / Reverse</div>
-          <div><b data-keys="KeyA KeyD">A D</b> Steer</div>
-          <div><b>Space</b> Handbrake / Drift</div>
-          <div><b>Shift</b> Jump</div>
-        </div>
-      </div>`;
+    this.root = h("div", "mm ui-layer");
+    const stage = h("div", "ui-stage");
+    const inner = h("div", "ui-in");
+    stage.appendChild(inner);
+    this.root.appendChild(stage);
+    inner.innerHTML = `
+      <div class="mm-title"><span class="ui-logo">${t("titleA")}<span>-</span>${t("titleB")}</span><small>${t("subtitle")}</small></div>
+      <div class="mm-tr">
+        <div class="mm-profile ui-panel"><div class="mm-avatar"><img alt=""><span class="mm-initial"></span></div>
+          <div style="min-width:0"><b class="mm-name"></b><button type="button" class="mm-login">${t("logIn")}</button></div></div>
+      </div>
+      <div class="mm-left">
+        <button type="button" class="ui-btn primary big pulse mm-play">${t("play")}</button>
+        <div class="mm-modes ui-col"></div>
+        <div class="mm-slot mm-stats"></div>
+        <div class="mm-slot mm-mp"></div>
+      </div>
+      <div class="mm-hint"><kbd class="ui-key" data-keys="KeyW KeyA KeyS KeyD">W A S D</kbd> ${t("menuHintDrive")}
+        <kbd class="ui-key">${t("keyShift")}</kbd> ${t("menuHintJump")} <kbd class="ui-key">${t("keySpace")}</kbd> ${t("menuHintDrift")}
+        <kbd class="ui-key">${t("keyEnter")}</kbd> ${t("menuHintPlay")}</div>`;
+    this.slots = { stats: inner.querySelector(".mm-stats")!, multiplayer: inner.querySelector(".mm-mp")! };
 
-    // Mode selector: one button per mode, the loaded one is lit. In the release build, modes that aren't
-    // released yet show "coming soon" and can't be picked.
-    const box = this.root.querySelector(".mm-modes")!;
+    // Top right: How to play and Settings next to the player
+    const tr = inner.querySelector(".mm-tr")!;
+    tr.append(
+      uiIconButton(UI_ICON.help, t("howToPlay"), () => this.howTo.open()),
+      uiIconButton(UI_ICON.gear, t("settings"), () => this.settings.open()),
+    );
+
+    // Mode cards: the loaded one is lit. Modes that aren't released show "coming soon" and can't be picked in the
+    // release build; on the dev server they still load (Blur must keep working there).
+    const box = inner.querySelector(".mm-modes")!;
     for (const m of MODES) {
-      const b = document.createElement("button");
+      const info = MODE_INFO[m.id];
+      const b = h("button", "mm-mode ui-panel");
       b.type = "button";
-      b.className = "mm-mode";
-      b.classList.toggle("on", m.id === current);
-      b.textContent = m.name;
-      if (RELEASE && !m.release) {
-        b.disabled = true;
-        b.innerHTML = `${m.name}<small>COMING SOON</small>`;
-      }
+      b.classList.toggle("active", m.id === current);
+      const badge = m.release ? "" : `<span class="ui-badge">${t("upcoming")}</span>`;
+      b.innerHTML = `<span class="mm-ico">${info.colors.map((c) => `<i style="background:${c}"></i>`).join("")}</span>
+        <span><b>${t(info.name)}${badge}</b><small>${t(info.desc)}</small></span>`;
+      if (!m.release) b.classList.add("soon");
+      if (RELEASE && !m.release) b.disabled = true;
       b.addEventListener("click", () => {
-        b.blur(); // so Enter starts the game instead of clicking the button again
         if (m.id !== current) cb.onPickMode(m.id);
       });
       box.appendChild(b);
     }
 
-    const play = this.root.querySelector<HTMLButtonElement>(".mm-play")!;
-    play.addEventListener("click", () => {
-      play.blur();
-      cb.onPlay();
-    });
+    inner.querySelector<HTMLButtonElement>(".mm-play")!.addEventListener("click", () => this.pressPlay());
 
-    // Player name (top-right; P5 restyles it): the CrazyGames username, or a guest name. A small login button
-    // for guests when the portal has accounts, never the main button.
-    const img = this.root.querySelector<HTMLImageElement>(".mm-user img")!;
-    const name = this.root.querySelector<HTMLSpanElement>(".mm-name")!;
-    const login = this.root.querySelector<HTMLButtonElement>(".mm-login")!;
-    login.addEventListener("click", () => {
-      login.blur();
-      void platform.showLogin();
+    // Player name (top-right): the CrazyGames username + avatar, or a guest name. A small login link for guests
+    // when the portal has accounts, never the main button (CrazyGames rule).
+    const img = inner.querySelector<HTMLImageElement>(".mm-avatar img")!;
+    const initial = inner.querySelector<HTMLSpanElement>(".mm-initial")!;
+    const name = inner.querySelector<HTMLElement>(".mm-name")!;
+    const login = inner.querySelector<HTMLButtonElement>(".mm-login")!;
+    login.addEventListener("click", () => void platform.showLogin());
+    img.addEventListener("error", () => {
+      img.style.display = "none";
+      initial.style.display = "";
     });
     const showUser = (u: PlatformUser) => {
       name.textContent = u.name;
+      name.title = u.name;
+      initial.textContent = (u.name.trim()[0] ?? "?").toUpperCase();
       img.style.display = u.avatarUrl ? "block" : "none";
+      initial.style.display = u.avatarUrl ? "none" : "";
       if (u.avatarUrl) img.src = u.avatarUrl;
       login.style.display = platform.canLogin() ? "block" : "none";
     };
+    showUser(platform.user);
     platform.onUser(showUser);
-    void platform.ready.then(() => showUser(platform.user)); // the login button appears once the SDK is ready
+    void platform.ready.then(() => showUser(platform.user)); // the login link appears once the SDK is ready
 
-    void showRealKeys(this.root);
-
+    void showRealKeys(inner);
     document.body.appendChild(this.root);
+  }
+
+  /** Play (the button and Enter): phones/tablets see How to play once before their first match */
+  pressPlay() {
+    if (this.blocked()) return;
+    if (HowToPlay.needsOnboarding()) {
+      this.howTo.open(() => {
+        HowToPlay.markOnboarded();
+        this.cb.onPlay();
+      }, true);
+      return;
+    }
+    this.cb.onPlay();
+  }
+
+  /** A screen is open over the menu (Settings, How to play, a popup): Enter must not start a match */
+  blocked() {
+    return this.settings.isOpen || this.howTo.isOpen || popupOpen();
   }
 
   show() {
@@ -122,22 +201,8 @@ export class MainMenu {
 
   hide() {
     this.root.classList.remove("show");
-  }
-}
-
-// The game reads physical keys (e.code), so on AZERTY the keys in the W/A/S/D spots are Z/Q/S/D. Show the
-// letters printed on the player's own keyboard where the browser can tell (Chrome/Edge: navigator.keyboard);
-// elsewhere the hints stay WASD.
-async function showRealKeys(root: HTMLElement) {
-  const kb = (navigator as Navigator & { keyboard?: { getLayoutMap?: () => Promise<Map<string, string>> } }).keyboard;
-  if (!kb?.getLayoutMap) return;
-  try {
-    const map = await kb.getLayoutMap();
-    for (const el of root.querySelectorAll<HTMLElement>("[data-keys]")) {
-      const keys = el.dataset.keys!.split(" ").map((code) => map.get(code)?.toUpperCase());
-      if (keys.every((k) => k)) el.textContent = keys.join(" ");
-    }
-  } catch {
-    // not allowed here (e.g. inside some cross-origin iframes): keep WASD
+    releaseFocus(this.root);
+    this.settings.dismiss();
+    this.howTo.dismiss();
   }
 }

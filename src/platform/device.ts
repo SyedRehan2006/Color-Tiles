@@ -37,16 +37,38 @@ export function onDeviceType(fn: (t: DeviceType) => void): () => void {
 }
 
 // UI style: the two looks being tried (docs/release/04_ui-redesign.md, "Two styles, tried for real").
-// Every UI module styles itself from the attribute <html data-ui-style="neon|juicy">. P5 builds the full theme
-// layer and the dev toggle on top of this; until then the default is neon. Dev override: ?ui=juicy
+// Every UI module styles itself from the attribute <html data-ui-style="neon|juicy"> (the theme layer, src/ui/theme.ts).
+// Testing only: ?ui=juicy / ?ui=neon (any build) or the dev Settings tab; the choice is saved in localStorage.
+// Default: neon. index.html sets the attribute the same way before the game file runs (the loading screen uses it).
 export type UiStyle = "neon" | "juicy";
+export const UI_STYLE_KEY = "neo-rider-ui-style";
+const styleFns = new Set<(s: UiStyle) => void>();
 export function getUiStyle(): UiStyle {
   return document.documentElement.dataset.uiStyle === "juicy" ? "juicy" : "neon";
 }
-export function setUiStyle(s: UiStyle) {
+export function setUiStyle(s: UiStyle, save = true) {
   document.documentElement.dataset.uiStyle = s;
+  if (save) {
+    try {
+      localStorage.setItem(UI_STYLE_KEY, s);
+    } catch {
+      // storage blocked: the choice lasts until reload
+    }
+  }
+  for (const fn of styleFns) fn(s);
+}
+export function onUiStyle(fn: (s: UiStyle) => void): () => void {
+  styleFns.add(fn);
+  return () => styleFns.delete(fn);
 }
 if (typeof document !== "undefined") {
   const q = new URLSearchParams(location.search).get("ui");
-  setUiStyle(q === "juicy" ? "juicy" : "neon");
+  let saved: string | null = null;
+  try {
+    saved = localStorage.getItem(UI_STYLE_KEY);
+  } catch {
+    // storage blocked
+  }
+  if (q === "juicy" || q === "neon") setUiStyle(q); // the URL wins and is remembered
+  else setUiStyle(saved === "juicy" ? "juicy" : "neon", false);
 }

@@ -1,15 +1,15 @@
 import { audio } from "./audio";
+import { uiRow, uiSlider } from "../ui/theme";
+import { t } from "../ui/strings";
 
-// The on-screen sound controls: a speaker button (also the M key) and the two volume sliders
-// that live in the pause menu. Plain HTML like the rest of the UI.
+// The on-screen sound controls: a speaker button (also the M key) and the volume sliders
+// (Settings -> Audio). Plain HTML like the rest of the UI.
 
+// Colours and font come from the theme layer (src/ui/theme.ts); the position is unchanged (P5b redoes the HUD).
 const STYLE = `
 .snd-btn { position: fixed; right: 16px; width: 40px; height: 40px; border-radius: 50%; border: 0; cursor: pointer; z-index: 5;
-  background: rgba(20, 24, 40, 0.55); color: #fff; font-size: 18px; line-height: 40px; padding: 0; }
-.snd-btn:hover { background: rgba(20, 24, 40, 0.8); }
-.snd-sliders { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; font-size: 16px; font-weight: 700; letter-spacing: 1px; }
-.snd-sliders label { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-width: 240px; }
-.snd-sliders input { width: 140px; accent-color: #ffd23f; cursor: pointer; }
+  background: var(--ui-chip-bg, rgba(20, 24, 40, 0.55)); color: var(--ui-chip-fg, #fff); font-size: 18px; line-height: 40px; padding: 0; }
+.snd-btn:hover { filter: brightness(1.4); }
 `;
 
 function addStyle() {
@@ -43,25 +43,15 @@ export function mountMuteButton(top: number) {
   document.body.appendChild(b);
 }
 
-/** Music and effects volume sliders (for the pause menu) */
+/** Master, music and effects volume rows for Settings -> Audio (theme rows, src/ui/theme.ts) */
 export function createVolumeSliders() {
   addStyle();
   const box = document.createElement("div");
-  box.className = "snd-sliders";
-  const row = (label: string, value: number, onInput: (v: number) => void) => {
-    const l = document.createElement("label");
-    l.textContent = label;
-    const input = document.createElement("input");
-    input.type = "range";
-    input.min = "0";
-    input.max = "100";
-    input.value = String(Math.round(value * 100));
-    input.addEventListener("input", () => onInput(input.valueAsNumber / 100));
-    l.appendChild(input);
-    box.appendChild(l);
-  };
-  row("MUSIC", audio.musicVolume, (v) => audio.setMusicVolume(v));
-  row("EFFECTS", audio.sfxVolume, (v) => audio.setSfxVolume(v));
+  box.className = "ui-col snd-sliders";
+  const row = (label: string, value: number, onInput: (v: number) => void) => box.appendChild(uiRow(label, uiSlider(value, onInput)));
+  row(t("volMaster"), audio.masterVolume, (v) => audio.setMasterVolume(v));
+  row(t("volMusic"), audio.musicVolume, (v) => audio.setMusicVolume(v));
+  row(t("volEffects"), audio.sfxVolume, (v) => audio.setSfxVolume(v));
   return box;
 }
 

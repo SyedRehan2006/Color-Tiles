@@ -1,24 +1,91 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-ui-style="neon">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Neo-Rider</title>
+    <!-- The UI fonts ship with the game (public/fonts, SIL Open Font License, see OFL-*.txt there): no Google Fonts
+         requests. Latin only. Each file downloads only when text on screen uses it ("swap": the system font shows
+         until then), so the style that isn't picked costs nothing. -->
     <style>
+      @font-face { font-family: "Audiowide"; font-weight: 400; font-display: swap; src: url("/fonts/audiowide-latin.woff2") format("woff2"); }
+      @font-face { font-family: "Rajdhani"; font-weight: 700; font-display: swap; src: url("/fonts/rajdhani-700-latin.woff2") format("woff2"); }
+      @font-face { font-family: "Lilita One"; font-weight: 400; font-display: swap; src: url("/fonts/lilitaone-latin.woff2") format("woff2"); }
+      @font-face { font-family: "Nunito"; font-weight: 200 1000; font-display: swap; src: url("/fonts/nunito-latin.woff2") format("woff2"); }
       html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0618; font-family: system-ui, "Segoe UI", sans-serif; }
       /* No text selection and no long-press callout/magnifier on mobile (CrazyGames rule) */
       body { -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none;
         -webkit-touch-callout: none; }
       input, textarea { -webkit-user-select: text; -moz-user-select: text; -ms-user-select: text; user-select: text; }
       canvas { display: block; }
-      /* Shown until the world is ready (src/game/appState.ts removes it) */
-      #loading { position: fixed; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; color: #f0b4ff;
-        font-size: 20px; font-weight: 600; letter-spacing: 0.3em; text-shadow: 0 0 12px rgba(240, 120, 255, 0.5); }
+
+      /* Loading screen (P5a): shown from the first moment, before the game file runs. Title + progress bar in the
+         chosen UI style; no images. src/game/appState.ts fades it out once the first picture is drawn. Its colors
+         copy the theme layer's (src/ui/theme.ts), which isn't loaded yet here.
+         Kept cheap to draw on purpose: solid background, no blurred glows, no running animation. While it shows, the
+         game builds the world and compiles shaders on the same CPU, and a heavier screen measurably slowed that down in the P5a measurements
+         (headless Chrome, software rendering). */
+      #loading { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: max(14px, 4vh); background: #0d0424; transition: opacity .35s; font-family: "Rajdhani", system-ui, sans-serif; font-weight: 700; }
+      #loading.done { opacity: 0; pointer-events: none; }
+      #loading .ld-title { font: 400 max(34px, 11vh)/1 "Audiowide", system-ui, sans-serif; color: #ffd6fb; letter-spacing: .02em;
+        text-shadow: 0 .5vh 0 #b03dff; white-space: nowrap; }
+      #loading .ld-title span { color: #3df5ff; text-shadow: 0 .5vh 0 #1a6f80; }
+      #loading .ld-sub { margin-top: -1vh; font-size: max(13px, 2.8vh); letter-spacing: .35em; color: #3df5ff; }
+      #loading .ld-bar { width: min(70vw, max(240px, 60vh)); height: max(10px, 1.8vh); border: 2px solid #3df5ff; border-radius: 99px;
+        overflow: hidden; background: #1a0b3a; box-sizing: border-box; }
+      #loading .ld-fill { height: 100%; width: 100%; transform-origin: left; transform: scaleX(0.05); background: linear-gradient(90deg, #ff3df0, #3df5ff);
+        transition: transform .25s ease-out; }
+      #loading .ld-text { font-size: max(12px, 2.2vh); letter-spacing: .3em; color: #e6d6ff; opacity: .75; }
+      html[data-ui-style="juicy"] #loading { font-family: "Nunito", system-ui, sans-serif; font-weight: 900; background: #3a1d6e; }
+      html[data-ui-style="juicy"] #loading .ld-title { font-family: "Lilita One", system-ui, sans-serif; color: #fff; text-shadow: 0 1vh 0 #1a0f3a;
+        -webkit-text-stroke: .6vh #1a0f3a; paint-order: stroke fill; transform: rotate(-3deg); }
+      html[data-ui-style="juicy"] #loading .ld-title span { color: #ffd400; text-shadow: 0 1vh 0 #1a0f3a; }
+      html[data-ui-style="juicy"] #loading .ld-sub { color: #ffd400; text-shadow: 0 .4vh 0 #1a0f3a; letter-spacing: .2em; margin-top: 0; }
+      html[data-ui-style="juicy"] #loading .ld-bar { border: 0; background: #ffffff; padding: .5vh; height: max(16px, 3vh); }
+      html[data-ui-style="juicy"] #loading .ld-fill { background: #ffd400; border-radius: 99px; }
+      html[data-ui-style="juicy"] #loading .ld-text { color: #fff; opacity: .9; letter-spacing: .15em; }
     </style>
+    <script>
+      // The UI style (same rule as src/platform/device.ts): ?ui=neon|juicy, else the saved choice, else neon.
+      // Set before the loading screen is drawn, so it appears in the right style straight away.
+      (function () {
+        var s = "neon";
+        try {
+          var q = new URLSearchParams(location.search).get("ui");
+          var saved = localStorage.getItem("neo-rider-ui-style");
+          if (q === "juicy" || q === "neon") s = q;
+          else if (saved === "juicy") s = "juicy";
+        } catch (e) {}
+        document.documentElement.setAttribute("data-ui-style", s);
+      })();
+    </script>
   </head>
   <body>
     <!-- One page for the menu and the game: main.ts builds the world once, the main menu is an overlay on it -->
-    <div id="loading">LOADING</div>
+    <div id="loading">
+      <div class="ld-title">NEO<span>-</span>RIDER</div>
+      <div class="ld-sub">COLOR TILES</div>
+      <div class="ld-bar"><div class="ld-fill"></div></div>
+      <div class="ld-text">LOADING</div>
+    </div>
+    <script>
+      // Real progress from the game's loading stages (the boot:* marks in src/main.ts): the bar steps forward at each
+      // stage. No timer in between (see the note on the loading screen's style: nothing running while the world builds).
+      (function () {
+        var fill = document.querySelector("#loading .ld-fill");
+        var stages = { "boot:script": 0.3, "boot:physics": 0.55, "boot:sdk": 0.6, "boot:world": 0.9, "boot:frame": 1 };
+        var at = 0.05;
+        try {
+          new PerformanceObserver(function (list) {
+            list.getEntries().forEach(function (e) {
+              var p = stages[e.name];
+              if (p && p > at) { at = p; fill.style.transform = "scaleX(" + p + ")"; }
+            });
+          }).observe({ type: "mark", buffered: true });
+        } catch (e) {}
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

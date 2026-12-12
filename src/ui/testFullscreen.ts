@@ -9,7 +9,7 @@ import { isTouchDevice } from "../platform/device";
 const STYLE = `
 .test-fs { position: fixed; left: max(12px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
   z-index: 50; width: 44px; height: 44px; border-radius: 12px; border: 0; padding: 0; cursor: pointer;
-  background: rgba(20, 24, 40, 0.7); color: #fff; display: flex; align-items: center; justify-content: center;
+  background: var(--ui-chip-bg, rgba(20, 24, 40, 0.7)); color: var(--ui-chip-fg, #fff); display: flex; align-items: center; justify-content: center;
   -webkit-tap-highlight-color: transparent; }
 .test-fs svg { width: 24px; height: 24px; }
 `;

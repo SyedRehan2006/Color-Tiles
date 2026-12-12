@@ -28,8 +28,9 @@ export const TOUCH_PARAMS = {
   vibrateMs: 12,
 };
 
-// Icons from the mockup (no text on buttons: readable at a glance and nothing to translate)
-const ICON = {
+// Icons from the mockup (no text on buttons: readable at a glance and nothing to translate).
+// Exported for the How to play card (src/ui/howToPlay.ts), so it shows the very same icons.
+export const ICON = {
   gas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10 7h4M10 11h4M10 15h4"/></svg>',
   brake: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3.5" y="7" width="17" height="11" rx="2.5"/><path d="M8 10.5v4M12 10.5v4M16 10.5v4"/></svg>',
   jump: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 L4.5 11.5 H9.3 V17 H14.7 V11.5 H19.5 Z"/><rect x="5" y="19.5" width="14" height="2.4" rx="1.2"/></svg>',
