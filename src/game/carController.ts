@@ -109,6 +109,43 @@ export class CarController {
 
   private base: { rideHeight: number; halfWidth: number; halfLength: number };
 
+  // ---- Main menu (P6): the menu cars drive, but a match must start as if they had stood parked ----
+  // Before P6 the cars stood parked in the menu (update() with no input every tick), and that slowly eased the
+  // smoothed values below. Now they drive in the menu, so: saveParked() when the menu starts, and restoreParked(n)
+  // when Play is pressed, which puts back what n parked ticks would have left. The match then starts exactly as
+  // before P6, whatever was done in the menu. Unity comparison: like restoring a saved component state instead of
+  // reloading the scene.
+  private parked = { steer: 0, yawFullAt: CAR_PARAMS.yawFullSpeed, jumpBuffered: 0, clock: 0 };
+  saveParked() {
+    this.parked.steer = this.steer;
+    this.parked.yawFullAt = this.yawFullAt;
+    this.parked.jumpBuffered = this.jumpBuffered;
+    this.parked.clock = this.clock;
+  }
+  restoreParked(ticks: number, dt: number) {
+    const p = this.p;
+    this.steer = this.parked.steer;
+    this.yawFullAt = this.parked.yawFullAt;
+    this.jumpBuffered = this.parked.jumpBuffered;
+    this.clock = this.parked.clock;
+    // The same sums update() does with no input (same order, so the numbers come out bit for bit the same).
+    // After a few thousand ticks nothing changes any more (both have settled), so the loop stops there.
+    const fullAt = Math.max(p.yawFullSpeed, settings.coastSteerSpeed);
+    const n = Math.min(ticks, 5000);
+    for (let i = 0; i < n; i++) {
+      this.clock += dt;
+      this.steer += (0 - this.steer) * (1 - Math.exp(-p.steerSmoothing * dt));
+      this.yawFullAt += (fullAt - this.yawFullAt) * (1 - Math.exp(-8 * dt));
+      this.jumpBuffered = Math.max(0, this.jumpBuffered - dt);
+    }
+    if (ticks > 0) this.reverseHold = 0;
+    // The match drops every car from the sky: its first tick is in the air, with no jump left over
+    this.coyote = 0;
+    this.grounded = false;
+    this.drifting = false;
+    this.spinLeft = this.shiverLeft = 0;
+  }
+
   // Scale the footprint and ride height (the car's size multiplier from the settings panel)
   setScale(s: number) {
     this.p.rideHeight = this.base.rideHeight * s;

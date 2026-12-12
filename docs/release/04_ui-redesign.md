@@ -276,3 +276,65 @@ P6 (drivable menu, transition, 3D podium) plugs into the results screen through 
 3. The menu's "Your stats" card after a match.
 4. Phones/tablets: the top corners (pause, sound, cars left, hearts) never overlap the touch buttons; the results fit.
 5. Read the close-call count against what you felt in the match (is 0.5 s the right window?).
+
+## Built in P6 (2026-12-12): drivable menu, swoop-and-drop transition, 3D podium
+
+Spec: `docs/release/impl/P6_drivable-menu-podium.md`.
+
+**Drivable menu (desktop only; device type from the SDK, `src/platform/device.ts`)**
+- The menu world is a free drive on the arena's tile platform between the mountains, with the normal controls,
+  car, effects and graphics level (`menuTick()` in `main.ts`). No rounds, lives or tiles vanishing; a car that
+  falls off drops back in from the sky after 1 s, no penalty. The bots potter about as in a roam (slowly, away
+  from the edge); bumping is off in the menu, so they never ram you.
+- Camera: the slow cinematic orbit until the first drive key (W/A/S/D, arrows, Space, Shift), then a 1.1 s glide
+  into the chase camera; after 20 s without a drive key it glides back to the cinematic shot. Engines are heard
+  while you drive in the menu, not in the cinematic shot.
+- Keys: Enter = Play as before; the driving keys never press a menu button (P5a's focus rule).
+- Phones and tablets: the same live world behind the menu buttons, your car idles (no control, no touch
+  controls), the bots cruise, always the cinematic shot.
+- Match physics is untouched: the menu cars drive now, so each car's smoothed driving values are saved when the
+  menu starts and put back on Play as if it had stood parked (`Racer.saveParked/restoreParked`,
+  `CarController.saveParked/restoreParked`). The seeded bots-only check gives the same hash as before
+  (`778f011233`); without the restore it would differ.
+
+**Play -> match: swoop and drop (no loading cut)**
+- The menu slides out (title and top row up, the Play column left), the cars are placed for the match and drop in
+  from the sky (the respawn drop), and the camera swoops from wherever it was up to a high point behind your drop
+  spot, looking down at it, then down into the chase camera behind your car (2.1 s, one smooth curve that ends
+  exactly on the live chase camera). The match itself starts at once, as before (the first roam begins).
+- Works from the drivable menu with the car anywhere (driving, in the air, falling), from the phone menu, from
+  Play again on the results screen, and from Restart in the pause menu. Menu (from results or pause) glides back
+  into the cinematic shot.
+
+**3D podium on the results screen**
+- `src/render/podium.ts`: three neon blocks (one mesh for the blocks, one for the glowing edges and the I / II /
+  III marks: two materials) in the middle of the platform, facing the sun and mountains. Built the first time the
+  results show, so loading is unchanged.
+- The real top-3 cars stand on it in their colours (no physics: the bodies are switched off and the cars placed;
+  the next match's drop puts them back). The winner hops every 1.7 s (a full turn on every second hop), flashes
+  its headlights twice per hop and gets a confetti burst (a pooled instanced mesh, a smaller burst every third
+  hop). 2nd and 3rd idle with engines running: a rev now and then gives a little wheelspin and a nod of the body
+  through the normal car effects (`carFx.ts`).
+- It appears 1 s after the match is decided (the last fall plays out), the camera glides to it in 1.3 s. The
+  camera fits the podium into the free screen area and moves the picture there with a lens shift (camera view
+  offset), so it adapts to 800x450, 20:9, 4:3 and ultrawide.
+- **Hooked to P5b's results screen** (`src/ui/results.ts`): `onResultsShown(data)` puts the cars of
+  `data.rows[0..2]` (`carIndex` = index in `racers`) on the podium; `onResultsHidden` (Play again, Menu, a
+  restart) removes it. The camera frames the podium in P5b's podium element (`PODIUM_ELEMENT_ID`,
+  `#results-podium`, re-read on resize and twice a second); if it isn't laid out, the left 42% of the 16:9 area.
+
+**What to test**
+1. Desktop: drive right away in the menu, fall off and drop back, leave the keys for 20 s (back to the cinematic
+   shot), press Enter while driving / in the air / falling.
+2. Does the swoop feel right (length, height)? Tunable: `SWOOP_TIME` and the high point in `startSwoop()`.
+3. Phone and tablet: menu world with no control, Play works (How to play first time), the swoop.
+4. Results: the podium shows the right top 3 in the left area; Play again swoops; Menu returns to the menu world.
+
+**Measured (headless, software rendering)**
+- Physics: the seeded bots-only check gives `778f011233` before and after (and `e527a09698` with the parked
+  restore switched off, so the check really covers it).
+- Frame time (480x270, Low, interleaved 3x, ms per frame incl. software rendering): menu cinematic 39 / 67 / 63,
+  menu driving 48 / 66 / 60, match 50 / 59 / 55. The menu costs the same as a match.
+- Loading (release build, first picture): no clear change. No throttle, 12 runs each: median 2.30 s before,
+  2.49 s after (spread 1.5-3.3 s on both); `9000 60 4`, 3 runs each: 7.66 s before, 6.83 s after. The only
+  start-up cost is code size (+12 kB, +4 kB gzip); the podium is built on first use.

@@ -55,7 +55,7 @@ import { SettingsScreen } from "./ui/settingsScreen";
 import { HowToPlay } from "./ui/howToPlay";
 import { showPopup } from "./ui/popup";
 import { BOT_NAMES, t } from "./ui/strings";
-import { EliminatedCard, ResultsScreen } from "./ui/results";
+import { EliminatedCard, PODIUM_ELEMENT_ID, ResultsScreen, onResultsHidden, onResultsShown } from "./ui/results";
 import { mountStatsCard } from "./ui/statsCard";
 import { MatchStats } from "./game/matchStats";
 import { initBests } from "./game/personalBests";
@@ -67,6 +67,8 @@ import { outlineMsaaUniform } from "./render/carParts";
 import { autoInfo, devSetRatioScale, getFrameCap, getLevelSpec, getRenderRatio, getTopRatio, initQuality, onQualityChange, qualityFrame, qualityLabel, setQualityChoice, setSafeToSwitch, type LevelSpec, type QualityChoice } from "./render/quality";
 import { BlobShadows } from "./render/blobShadows";
 import { PERF, PerfOverlay, perfNote } from "./ui/perfOverlay";
+import { Podium, type ScreenRect } from "./render/podium";
+import { getUiStyle, isTouchDevice } from "./platform/device";
 
 // Which mode this page was opened with (?mode=blur). Blur: one big glass platform, no tiles or rounds.
 const MODE = modeFromUrl();
@@ -714,6 +716,67 @@ function showResults() {
   reportGameplay(); // the end screen is not gameplay
 }
 
+// ---- Results screen <-> 3D podium (P6) ----
+// P5b's results screen (src/ui/results.ts) tells us when it opens (with the standings, best first; rows[0..2] are
+// the podium) and when it closes (Play again, Menu, a restart). Its podium area (#results-podium, left of the
+// table) is the part of the screen the camera frames the podium in. The podium is built the first time it is
+// needed, so it costs nothing while loading. Blur has its own results (no podium).
+const PODIUM_DELAY = 1.0; // s: the last fall plays out before the camera moves to the podium
+const PODIUM_BLEND = 1.3; // s: the camera glides from the match view to the podium
+let podium: Podium | null = null;
+let podiumWait = -1; // s until the podium shows (-1 = not waiting)
+let podiumCars: Racer[] = [];
+onResultsShown((data) => {
+  if (BLUR || racers.length < 2 || podium?.visible || podiumWait >= 0) return;
+  podiumCars = [];
+  for (let i = 0; i < Math.min(3, data.rows.length); i++) {
+    const r = racers[data.rows[i].carIndex];
+    if (r) podiumCars.push(r);
+  }
+  podiumWait = PODIUM_DELAY;
+});
+onResultsHidden(hidePodium);
+function hidePodium() {
+  podiumWait = -1;
+  podiumCars = [];
+  podium?.hide();
+}
+// The free part of the screen for the podium: P5b's podium element, or (if it isn't laid out) the left part of the
+// 16:9 area. Read when the podium shows, on resize and twice a second (getBoundingClientRect makes a new object,
+// so not every frame).
+const podiumRect: ScreenRect = { x: 0, y: 0, w: 1, h: 1 };
+let podiumRectAge = Infinity;
+function readPodiumRect() {
+  podiumRectAge = 0;
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const el = document.getElementById(PODIUM_ELEMENT_ID);
+  if (el) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 40 && r.height > 40) {
+      podiumRect.x = r.left;
+      podiumRect.y = r.top;
+      podiumRect.w = r.width;
+      podiumRect.h = r.height;
+      return;
+    }
+  }
+  const stageW = Math.min(W, (H * 16) / 9); // ultrawide: the UI stays in the middle 16:9
+  podiumRect.x = (W - stageW) / 2 + stageW * 0.03;
+  podiumRect.w = stageW * 0.42;
+  podiumRect.y = H * 0.22;
+  podiumRect.h = H * 0.72;
+}
+function showPodiumNow() {
+  podiumWait = -1;
+  if (!podium) podium = new Podium(scene);
+  // In the middle of the platform, facing the sun and the mountains behind it (the way the player spawns)
+  const yaw = (scenery.sunAngle * Math.PI) / 180;
+  podium.show(podiumCars, 0, 0, yaw, getUiStyle() === "juicy" ? 0xfff200 : 0x3df5ff);
+  readPodiumRect();
+  startBlend(PODIUM_BLEND);
+}
+
 // Who outlasted whom when cars fall in the same tick: the later fall, then more lives, then luck
 function outlasted(a: Racer, b: Racer) {
   if (a.doomedAt !== b.doomedAt) return a.doomedAt - b.doomedAt;
@@ -761,11 +824,13 @@ function restartMatch() {
     blurWhole = -1;
   }
   overlayUp = false;
-  resultsScreen.hide();
+  resultsScreen.hide(); // also hides the podium (onResultsHidden)
+  hidePodium(); // (and a podium still waiting to show)
   eliminatedCard.hide();
   hud.resetMatch();
   touch.setActive(true); // the end screens turned the touch controls off
   resetArena();
+  startSwoop(); // P6: the camera swoops up over the platform and down behind your car as it drops in
   sfx.matchStart();
   music.setIntensity(0.3);
   hud.setLives(MAX_LIVES, MAX_LIVES);
@@ -819,6 +884,7 @@ function parkForMenu() {
   resultsScreen.hide();
   eliminatedCard.hide();
   hud.setSpectate(false, null);
+  hidePodium();
   resetArena();
   followed = player;
   slowLeft = 0;
@@ -826,6 +892,11 @@ function parkForMenu() {
   accumulator = 0;
   justOut.length = 0;
   music.setIntensity(MENU_MUSIC);
+  // The menu cars drive now (P6), but the next match must start as if they had stood parked (see Racer.saveParked)
+  for (const r of racers) r.saveParked();
+  menuTicks = 0;
+  menuCam = "cinematic";
+  menuIdle = MENU_IDLE_TIME;
 }
 
 // The settings panel changed the platform or the number of bots: rebuild and start over
@@ -844,7 +915,13 @@ function applyPlatformSettings() {
 
 // ---- App states (src/game/appState.ts): the game only simulates a match while "playing" ----
 const MENU_MUSIC = 0.45; // music intensity in the main menu
-const MENU_BLEND_TIME = 0.8; // s: Play blends the camera from the menu shot to the chase camera (P6: the real swoop)
+// Drivable main menu (P6, desktop only): the cinematic shot until a drive key is pressed, then the chase camera,
+// and back to the cinematic shot after MENU_IDLE_TIME without one. Phones and tablets: always the cinematic shot.
+const MENU_IDLE_TIME = 20; // s
+const MENU_CAM_BLEND = 1.1; // s: the camera glides between the cinematic shot and the chase camera
+let menuCam: "cinematic" | "chase" = "cinematic";
+let menuIdle = MENU_IDLE_TIME; // s since the last drive key in the menu
+let menuTicks = 0; // physics ticks the menu has run (Racer.restoreParked replays them as parked ticks on Play)
 
 // Tell the platform whether a match is being played: yes while "playing" without the end screen. The menu
 // (and later the drivable menu), the pause menu and the end screen are not gameplay. Only changes are sent.
@@ -881,16 +958,21 @@ portal.onAdEnd(() => {
 portal.onForcedMute((m) => audio.setForcedMute(m)); // CrazyGames' mute switch and ads, on top of our own mute
 
 // Main menu -> a match, on the same page (no reload: the world, shaders and Rapier stay loaded)
+// P6: no loading cut. The menu slides out, and restartMatch() places the cars for the match (each drops from the
+// sky, as on a respawn) and starts the camera swoop. Works from anywhere in the drivable menu: the car may be
+// driving, in the air or falling, it is dropped in like every other car.
 function play() {
   if (appState !== "menu") return;
-  mainMenu.hide();
+  mainMenu.hide(true);
   hud.setVisible(true);
   if (!RELEASE) debugText.style.display = "";
   touch.setActive(true);
-  // The camera starts where the menu shot is and blends into the chase camera
-  blendFromPos.copy(camera.position);
-  blendFromQuat.copy(camera.quaternion);
-  blendLeft = MENU_BLEND_TIME;
+  // Whatever was done in the menu, the match starts as it did before the menu was drivable
+  for (const r of racers) r.restoreParked(menuTicks, FIXED_DT);
+  slowLeft = 0; // a fall in the menu may have started the slow-mo
+  timeScale = 1;
+  tumbleKickFor = null;
+  blendLeft = 0;
   restartMatch();
   startPlaying();
 }
@@ -898,15 +980,19 @@ function play() {
 // A match (or the pause menu, or the end screen) -> the main menu, without a reload
 function toMenu() {
   if (appState === "menu") return; // (from "loading" too: that is how the page starts)
+  const booting = appState === "loading";
   appState = "menu";
   menus.hideAll(false); // no pause button in the menu
   hud.setVisible(false);
   debugText.style.display = "none";
   touch.setActive(false);
   parkForMenu();
-  // Start the menu orbit from where the camera is, so the view drifts on instead of cutting
+  // Start the menu orbit from where the camera is, and glide into it, so the view drifts on instead of cutting
+  // (at start-up there is no view yet to glide from)
   menuAngle = Math.atan2(camera.position.z, camera.position.x);
-  blendLeft = 0;
+  swoopLeft = 0;
+  if (booting) blendLeft = 0;
+  else startBlend(MENU_CAM_BLEND);
   mainMenu.show();
   reportGameplay(); // the menu is not gameplay
 }
@@ -1000,6 +1086,7 @@ function applyRenderSize() {
   setLineScale(appliedRatio, dpr, pictureW, pictureH);
 }
 window.addEventListener("resize", () => {
+  podiumRectAge = Infinity; // the podium's free area moves with the layout
   perfNote("window resize");
   applyRenderSize();
 });
@@ -1165,21 +1252,209 @@ function updateMenuCamera(dt: number) {
     camera.updateProjectionMatrix();
   }
 }
-// Play: the camera blends from the menu shot into the chase camera (position + rotation, smoothstep)
+// Camera blend: from the pose the camera had when it started (menu shot, chase camera, match view) into whatever
+// the camera does now, over blendTime (position + rotation + field of view, smoothstep). Used between the menu's
+// cinematic shot and the chase camera, back to the menu, and into the podium.
 const blendFromPos = new THREE.Vector3();
 const blendFromQuat = new THREE.Quaternion();
 const blendToQuat = new THREE.Quaternion();
+let blendFromFov = 60;
 let blendLeft = 0; // s of blend left (0 = no blend)
+let blendTime = 1;
+function startBlend(seconds: number) {
+  blendFromPos.copy(camera.position);
+  blendFromQuat.copy(camera.quaternion);
+  blendFromFov = camera.fov;
+  blendTime = seconds;
+  blendLeft = seconds;
+}
+function applyBlend(dt: number) {
+  blendLeft = Math.max(0, blendLeft - dt);
+  const t = 1 - blendLeft / blendTime;
+  const k = t * t * (3 - 2 * t);
+  camera.position.lerpVectors(blendFromPos, camera.position, k);
+  blendToQuat.copy(camera.quaternion);
+  camera.quaternion.copy(blendFromQuat).slerp(blendToQuat, k);
+  setFov(blendFromFov + (camera.fov - blendFromFov) * k);
+}
+function setFov(fov: number) {
+  if (Math.abs(camera.fov - fov) < 1e-4) return;
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+}
 
-// One physics tick in the main menu: the cars only settle onto their tiles and stay parked. No bots,
-// rounds, falls, lives or bumps (P6 makes the menu drivable).
+// Play -> match (P6, "swoop and drop", docs/release/04_ui-redesign.md): the camera rises from where it is to a
+// high point behind the spot your car drops onto, looking down at it, then comes down into the chase camera
+// behind the car. One smooth curve (a Bezier through the high point) for the position and one for the point it
+// looks at; the end of both follows the live chase camera, so it lands exactly on it. Camera only: the match
+// itself starts at once, as before (the cars drop in and the first roam begins).
+const SWOOP_TIME = 2.1; // s
+const swoopP0 = new THREE.Vector3(); // camera at the start
+const swoopL0 = new THREE.Vector3(); // ... and the point it looked at
+const swoopApex = new THREE.Vector3(); // the high point
+const swoopApexLook = new THREE.Vector3(); // ... and where it looks from there (your drop spot)
+const swoopC = new THREE.Vector3(); // Bezier control points, worked out from the points above each frame
+const swoopLC = new THREE.Vector3();
+const swoopL1 = new THREE.Vector3();
+const swoopP1 = new THREE.Vector3(); // where the chase camera is this frame (the end of the curve)
+const swoopTmp = new THREE.Vector3();
+let swoopFromFov = 60;
+let swoopLeft = 0; // s of swoop left (0 = none)
+function startSwoop() {
+  swoopP0.copy(camera.position);
+  camera.getWorldDirection(swoopTmp);
+  swoopL0.copy(camera.position).addScaledVector(swoopTmp, 25);
+  swoopFromFov = camera.fov;
+  // The high point: behind your drop spot (seen the way the chase camera will face) and well above the platform
+  const side = Math.min(tileGrid.size * tileGrid.tileSize, 160);
+  const yaw = player.yaw;
+  const back = side * 0.32;
+  swoopApexLook.set(player.x, 0, player.z);
+  swoopApex.set(player.x + Math.sin(yaw) * back, side * 0.5 + 6, player.z + Math.cos(yaw) * back);
+  swoopLeft = SWOOP_TIME;
+  blendLeft = 0;
+}
+// Bezier through `mid` at u = 0.5: control point = 2 mid - (a + b) / 2
+function bezier(out: THREE.Vector3, a: THREE.Vector3, mid: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, u: number) {
+  c.copy(mid).multiplyScalar(2).addScaledVector(a, -0.5).addScaledVector(b, -0.5);
+  const iu = 1 - u;
+  return out.copy(a).multiplyScalar(iu * iu).addScaledVector(c, 2 * u * iu).addScaledVector(b, u * u);
+}
+// After the chase camera has placed the camera for this frame: move it along the swoop instead
+function applySwoop(dt: number) {
+  swoopLeft = Math.max(0, swoopLeft - dt);
+  const t = 1 - swoopLeft / SWOOP_TIME;
+  const u = t * t * (3 - 2 * t); // eases out of the start and into the chase camera
+  const endFov = camera.fov;
+  camera.getWorldDirection(swoopTmp);
+  swoopL1.copy(camera.position).addScaledVector(swoopTmp, 25);
+  swoopP1.copy(camera.position);
+  bezier(camera.position, swoopP0, swoopApex, swoopP1, swoopC, u);
+  camera.lookAt(bezier(swoopTmp, swoopL0, swoopApexLook, swoopL1, swoopLC, u));
+  setFov(swoopFromFov + (endFov - swoopFromFov) * u);
+}
+
+// Picture shift (P6 podium): the podium is framed off-centre, in the area the results UI leaves free. The picture
+// is moved with the camera's view offset (the same view, drawn shifted; Unity: a lens shift on a physical camera).
+// Eased, so it slides in with the podium and back to the middle for the next match.
+const viewShift = { x: 0, y: 0 };
+const shiftTarget = { x: 0, y: 0 };
+function applyViewShift(dt: number, tx: number, ty: number) {
+  const k = 1 - Math.exp(-5 * dt);
+  viewShift.x += (tx - viewShift.x) * k;
+  viewShift.y += (ty - viewShift.y) * k;
+  if (Math.abs(viewShift.x) < 1e-4 && Math.abs(viewShift.y) < 1e-4 && tx === 0 && ty === 0) {
+    viewShift.x = viewShift.y = 0;
+    if (camera.view?.enabled) camera.clearViewOffset();
+    return;
+  }
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  camera.setViewOffset(W, H, viewShift.x * W, viewShift.y * H, W, H);
+}
+
+// The bots' view of the match: the same objects every tick, refreshed in place (no garbage each tick)
+function refreshBotView() {
+  let nCars = 0;
+  for (const r of racers) {
+    if (r.fallen) continue;
+    const c = botCarPool[nCars] ?? (botCarPool[nCars] = { x: 0, z: 0 });
+    c.x = r.x;
+    c.z = r.z;
+    nCars++;
+  }
+  botCars.length = 0;
+  for (let i = 0; i < nCars; i++) botCars.push(botCarPool[i]);
+  botView.grid = tileGrid;
+  botView.free = BLUR;
+  botView.state = rounds.state;
+  botView.round = rounds.round;
+  botView.targetColor = rounds.targetColor;
+  botView.skill = settings.botSkill;
+  botView.mix = settings.botMix;
+  botView.cruiseSpeed = cardsOnly ? settings.c7DriverSpeed : settings.blurBotSpeed; // cyberpunk 7 test drivers go slowly
+}
+
+// One physics tick in the main menu (P6): a free drive on the platform. On desktop you drive your car with the
+// normal controls; on phones and tablets it idles. The bots potter about as in a roam (slowly, away from the edge;
+// bumping is off). No rounds, lives or tiles vanishing: a car that falls off drops back in from the sky after a
+// moment, with no penalty. (Unity comparison: the same FixedUpdate as a match, minus the GameManager rules.)
 function menuTick() {
-  lastDrive = input.read(); // keeps one-shot presses (jump) from carrying over into the match
+  menuTicks++;
+  lastDrive = input.read(); // read every tick, so one-shot presses (jump) don't carry over into the match
+  const drivable = !isTouchDevice(); // device type from the SDK (src/platform/device.ts)
+  const mine = drivable ? lastDrive : PARKED;
+  if (drivable && (mine.throttle !== 0 || mine.steer !== 0 || mine.handbrake || mine.jumpPressed)) {
+    menuIdle = 0;
+    if (menuCam === "cinematic") {
+      menuCam = "chase";
+      chaseCamera.snap(); // starts behind the car; the blend glides there from the cinematic shot
+      startBlend(MENU_CAM_BLEND);
+    }
+  } else {
+    menuIdle += FIXED_DT;
+    if (menuCam === "chase" && menuIdle >= MENU_IDLE_TIME) {
+      menuCam = "cinematic";
+      menuAngle = Math.atan2(camera.position.z, camera.position.x); // the orbit carries on from here
+      startBlend(MENU_CAM_BLEND * 1.6);
+    }
+  }
   for (const r of racers) r.beginTick();
-  for (const r of racers) if (!r.fallen && !r.tumbling) r.controller.update(PARKED, FIXED_DT);
+  refreshBotView();
+  botView.state = "roam"; // the bots drive as between rounds
+  for (const r of racers) {
+    if (r.fallen || r.tumbling) continue;
+    r.controller.update(r.brain ? r.brain.drive(botSelf(r), botView, FIXED_DT) : mine, FIXED_DT);
+  }
+  for (const r of racers) r.tumbleTick(FIXED_DT);
+  tumbleFloor.sync(racers);
   world.step();
-  for (const r of racers) if (!r.fallen && !r.tumbling) r.controller.resolveGround();
+  for (const r of racers) {
+    if (r.fallen || r.tumbling) continue;
+    const lost = r.controller.resolveGround();
+    if (lost) {
+      r.startTumble(lost);
+      const v = r.body.linvel();
+      const strength = Math.min(1, Math.hypot(v.x, v.z) / SLOWMO_FULL_SPEED);
+      edgeFx.burst(r, strength);
+      if (r === player && menuCam === "chase") sfx.tumble(strength, 1, 0);
+    }
+  }
+  if (menuCam === "chase") jumpLandSounds();
+  for (const r of racers) {
+    if (!r.fallen && r.y < FALL_DEPTH) {
+      r.markFallen();
+      r.respawnDelay = ROAM_RESPAWN_DELAY;
+    }
+    if (r.fallen && r.respawnDelay > 0) {
+      r.respawnDelay -= FIXED_DT;
+      if (r.respawnDelay <= 0) dropAt(r);
+    }
+  }
   for (const r of racers) r.endTick();
+}
+
+// Jump and landing sounds for the car you watch (once per physics tick)
+function jumpLandSounds() {
+  if (followed !== soundCar) {
+    soundCar = followed;
+    wasGrounded = followed.controller.grounded;
+    airTicks = 0;
+  }
+  if (!followed.fallen && !followed.tumbling) {
+    const grounded = followed.controller.grounded;
+    if (grounded) {
+      if (!wasGrounded && airTicks > 10) sfx.land(airTicks / 30);
+      airTicks = 0;
+    } else {
+      airTicks++;
+      if (wasGrounded && followed.body.linvel().y > 6) sfx.jump();
+    }
+    wasGrounded = grounded;
+  } else {
+    airTicks = 0;
+    wasGrounded = false;
+  }
 }
 
 // Fall effects, blended by the car's speed when it goes over: "slide" values at a stand-still, "fast" values
@@ -1270,6 +1545,7 @@ function animate() {
   gameDt += easeTimeScale(frameDt - slowPart, 1);
   slowLeft = Math.max(0, slowLeft - frameDt);
   if (appState === "playing" || appState === "menu") accumulator += gameDt; // the pause menu freezes the game
+  if (podium?.visible) accumulator = 0; // P6: the match is over and the podium cars stand still (no physics)
   last = now;
 
   fpsSmooth += (1 / Math.max(rawDt, 0.001) - fpsSmooth) * 0.05;
@@ -1317,25 +1593,7 @@ function animate() {
         if (fighting) for (const f of combat.fighters) if (f.racer.brain) combat.botThink(f, FIXED_DT, settings.botSkill);
       }
     } else touch.combat = false;
-    // The bots' view of the match: the same objects every tick, refreshed in place (no garbage each tick)
-    let nCars = 0;
-    for (const r of racers) {
-      if (r.fallen) continue;
-      const c = botCarPool[nCars] ?? (botCarPool[nCars] = { x: 0, z: 0 });
-      c.x = r.x;
-      c.z = r.z;
-      nCars++;
-    }
-    botCars.length = 0;
-    for (let i = 0; i < nCars; i++) botCars.push(botCarPool[i]);
-    botView.grid = tileGrid;
-    botView.free = BLUR;
-    botView.state = rounds.state;
-    botView.round = rounds.round;
-    botView.targetColor = rounds.targetColor;
-    botView.skill = settings.botSkill;
-    botView.mix = settings.botMix;
-    botView.cruiseSpeed = cardsOnly ? settings.c7DriverSpeed : settings.blurBotSpeed; // cyberpunk 7 test drivers go slowly
+    refreshBotView();
     for (const r of racers) {
       if (r.fallen) continue;
       if (r.tumbling) continue; // a tumbling car is a free rigid body: no steering, no grip, just physics
@@ -1363,26 +1621,7 @@ function animate() {
         sfx.tumble(strength, r === followed ? 1 : heard.vol * 0.6, r === followed ? 0 : heard.pan);
       }
     }
-    // Jump and landing sounds for the car you watch
-    if (followed !== soundCar) {
-      soundCar = followed;
-      wasGrounded = followed.controller.grounded;
-      airTicks = 0;
-    }
-    if (!followed.fallen && !followed.tumbling) {
-      const grounded = followed.controller.grounded;
-      if (grounded) {
-        if (!wasGrounded && airTicks > 10) sfx.land(airTicks / 30);
-        airTicks = 0;
-      } else {
-        airTicks++;
-        if (wasGrounded && followed.body.linvel().y > 6) sfx.jump();
-      }
-      wasGrounded = grounded;
-    } else {
-      airTicks = 0;
-      wasGrounded = false;
-    }
+    jumpLandSounds(); // for the car you watch
     if (settings.collisions) {
       resolveBumps(racers, settings.bumpStrength, (a, b, speed) => {
         carFx.impact(a, b, speed); // sparks in both cars' colors
@@ -1451,6 +1690,12 @@ function animate() {
     r.updateLean(frameDt);
     r.render(alpha, frameDt);
   }
+  // P6 podium: the results wait a moment, then the podium shows; its cars celebrate (before the car effects read them)
+  if (podiumWait >= 0) {
+    podiumWait -= frameDt;
+    if (podiumWait < 0) showPodiumNow();
+  }
+  podium?.update(frameDt, camera);
   blobShadows.update(racers); // Low graphics only
   tireFx.update(frameDt, racers, followed.mesh.position);
   carFx.update(frameDt * timeScale, racers, followed.mesh.position, camera.position); // follows the slow-mo
@@ -1538,7 +1783,8 @@ function animate() {
   // Speed effects (cyberpunk 6): how fast the followed car feels, and the camera extras that follow from it
   const speedOn = isSpeedTheme(settings.theme) && speedfx.enabled;
   // A car that fell (or is tumbling off the edge) no longer drives, so its speed is stale: let the effects fade out
-  const carGone = orbiting || followed.fallen || followed.tumbling || followed.y < groundAt(followed.x, followed.z) + DOOMED_DEPTH;
+  const menuShot = (appState === "menu" && menuCam === "cinematic") || !!podium?.visible; // not following a car
+  const carGone = menuShot || orbiting || followed.fallen || followed.tumbling || followed.y < groundAt(followed.x, followed.z) + DOOMED_DEPTH;
   speedFx.update(
     frameDt,
     speedOn && !carGone
@@ -1583,19 +1829,19 @@ function animate() {
 
   // Heading from where the nose points (stays right while the car is pitched, rolled or tumbling)
   const camYaw = Math.atan2(2 * q.w * q.y + 2 * q.z * q.x, 1 - 2 * (q.x * q.x + q.y * q.y));
-  if (appState === "menu") updateMenuCamera(frameDt);
-  else {
-    chaseCamera.update(camTarget, camYaw, frameDt);
-    if (blendLeft > 0) {
-      // Just after Play: ease from the menu shot into the chase camera's view
-      blendLeft = Math.max(0, blendLeft - frameDt);
-      const t = 1 - blendLeft / MENU_BLEND_TIME;
-      const k = t * t * (3 - 2 * t);
-      camera.position.lerpVectors(blendFromPos, camera.position, k);
-      blendToQuat.copy(camera.quaternion);
-      camera.quaternion.copy(blendFromQuat).slerp(blendToQuat, k);
-    }
-  }
+  // Which camera: the podium (results), the menu's cinematic shot, or the chase camera (match, menu driving).
+  // Then the swoop (Play) or a blend (switching between them) takes over from it, and the picture shift for the
+  // podium eases in or out.
+  shiftTarget.x = shiftTarget.y = 0;
+  if (podium?.visible) {
+    podiumRectAge += frameDt;
+    if (podiumRectAge > 0.5) readPodiumRect();
+    podium.aim(camera, frameDt, podiumRect, window.innerWidth, window.innerHeight, shiftTarget);
+  } else if (appState === "menu" && menuCam === "cinematic") updateMenuCamera(frameDt);
+  else chaseCamera.update(camTarget, camYaw, frameDt);
+  if (swoopLeft > 0) applySwoop(frameDt);
+  else if (blendLeft > 0) applyBlend(frameDt);
+  applyViewShift(frameDt, shiftTarget.x, shiftTarget.y);
   if (BLUR) followShadow(camTarget.x, camTarget.z);
 
   const flickerParams = isGlassTheme(settings.theme) ? wire5 : wire;
@@ -1607,7 +1853,9 @@ function animate() {
   // Sound: engines, tire squeal, the countdown ticks, and the music muffles during slow-mo and pause.
   // Main menu: no engines, the music plays clear.
   if (appState === "menu") {
-    carAudio.silence();
+    // Driving in the menu (chase camera): engines on. The cinematic shot: no engines. The music plays clear.
+    if (menuCam === "chase") carAudio.update(frameDt, racers, followed, lastDrive.throttle, 0.55 + 0.45 * timeScale);
+    else carAudio.silence();
     audio.setMuffle(20000);
   } else if (appState === "playing") {
     carAudio.update(frameDt, racers, followed, followed === player ? lastDrive.throttle : 0.5, 0.55 + 0.45 * timeScale);
@@ -1702,7 +1950,7 @@ const skipMenu = BLUR || (import.meta.env.DEV && new URLSearchParams(location.se
 toMenu();
 if (skipMenu) {
   play();
-  blendLeft = 0; // no menu shot to blend from
+  swoopLeft = 0; // no menu shot to swoop from
 }
 // Dev only: drive the app from the browser console or a test script (e.g. menu <-> match loops for leak checks)
 if (import.meta.env.DEV) {
@@ -1727,6 +1975,14 @@ if (import.meta.env.DEV) {
     setQuality: (c: QualityChoice) => setQualityChoice(c),
     perf: () => perf,
     rounds: () => rounds,
+    // P6 checks: the menu camera and driving, the swoop, the podium (car indexes: 0 = you)
+    p6: () => ({
+      cam: menuCam, idle: +menuIdle.toFixed(2), menuTicks, swoop: +swoopLeft.toFixed(2), blend: +blendLeft.toFixed(2),
+      player: [+player.x.toFixed(2), +player.y.toFixed(2), +player.z.toFixed(2), player.fallen, +player.controller.forwardSpeed.toFixed(2)],
+      matchOver, overlayUp, podium: !!podium?.visible, podiumWait: +podiumWait.toFixed(2),
+      podiumCars: podiumCars.map((r) => racers.indexOf(r)),
+      shift: [+viewShift.x.toFixed(3), +viewShift.y.toFixed(3)], fov: +camera.fov.toFixed(1),
+    }),
     stats: () => matchStats, // P5b: placings, falls, jumps, close calls (src/game/matchStats.ts)
   };
 }

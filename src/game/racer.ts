@@ -350,6 +350,53 @@ export class Racer {
     this.teleported = true;
   }
 
+  // Main menu (P6): the cars drive in the menu, but a match starts as if they had stood parked there (as before
+  // P6). saveParked() when the menu starts; restoreParked(n) on Play, n = physics ticks the menu ran.
+  // The edge-tip point (pivot) is physics too: startTumble() uses it.
+  private parkedPivotX = 0;
+  private parkedPivotZ = 0;
+  saveParked() {
+    this.parkedPivotX = this.pivotX;
+    this.parkedPivotZ = this.pivotZ;
+    this.controller.saveParked();
+  }
+  restoreParked(ticks: number, dt: number) {
+    this.pivotX = this.parkedPivotX;
+    this.pivotZ = this.parkedPivotZ;
+    this.controller.restoreParked(ticks, dt);
+  }
+
+  // The results podium (P6): stand the car still at a spot, without physics (the body is switched off; the match
+  // is over). render() draws it there like any car, and the car effects (wheels, body motion) still work, because
+  // they read the body and the controller. respawnAt() puts it back into play. Unity comparison: setting a
+  // Rigidbody to kinematic and placing the transform yourself.
+  placeStill(x: number, z: number, floorY: number, yaw: number) {
+    if (this.tumbling) {
+      this.tumbling = false;
+      this.settle = 0;
+      this.body.setEnabledRotations(false, true, false, true);
+      this.applyGroups();
+      this.collider.setFriction(0);
+      this.collider.setRestitution(0);
+    }
+    this.leanPitch = this.leanRoll = 0;
+    this.slopePitch = this.slopeRoll = 0;
+    this.flipTime = 0;
+    this.body.setEnabled(false);
+    const y = floorY + 0.25 * this.scale;
+    this.body.setTranslation({ x, y, z }, false);
+    this.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, false);
+    this.body.setLinvel({ x: 0, y: 0, z: 0 }, false);
+    this.body.setAngvel({ x: 0, y: 0, z: 0 }, false);
+    this.currPos.set(x, y, z);
+    this.prevPos.copy(this.currPos);
+    this.currQuat.set(0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2));
+    this.prevQuat.copy(this.currQuat);
+    this.teleported = false;
+    this.fallen = false;
+    this.mesh.visible = true;
+  }
+
   // The car went off the platform: hide it until it drops back in
   markFallen() {
     this.fallen = true;
